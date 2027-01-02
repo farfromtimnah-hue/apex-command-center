@@ -56142,7 +56142,11 @@ async function handleGetGmMetaAds(id, request, env) {
         if (block) { return block; }
         var range = new URL(request.url).searchParams.get("range") || "30d";
         if (range !== "7d" && range !== "30d" && range !== "month") { return jsonErr2("Per\u00edodo inv\u00e1lido.", "That date range is not allowed (use 7d, 30d or month).", 400); }
-        var out = await adsReadForClient(env, { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen }, id, range, {});
+        var out = await adsReadForClient(env, {
+            fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen,
+            // the app secret of the app the Social Connect login was made with (only used when the Social Connect ads login is the one read with)
+            socialAppSecret: function(e) { var c = clientMetaApp(e); return c.mode === "client" ? c.appSecret : String((e && e.SOCIAL_META_APP_SECRET) || ""); }
+        }, id, range, {});
         return jsonOk(out);
     } catch (e) {
         console.error("meta ads read failed with HTTP 500: " + metaScrub(e && e.name) + ", " + metaScrub(e && e.message));

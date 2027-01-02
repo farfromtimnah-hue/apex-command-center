@@ -135,6 +135,8 @@
       ui.busy = false; ui.pages = null; ui.pending = "";
       if (!r.ok) { ui.msg = wordsAt(r); ui.bad = true; draw(); return; }
       ui.result = r.body; ui.msg = t("Conectado.", "Connected."); ui.bad = false;
+      // Loud and named: Ads was ticked and Facebook did not grant it (the Worker says why, and whether a login configuration decided the list).
+      if (r.body.ads_warning) { ui.msg = t(r.body.ads_warning.pt, r.body.ads_warning.en); ui.bad = true; }
       loadState().then(function () { fire("apex:socialconnected"); });
     });
   }

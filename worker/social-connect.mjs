@@ -159,6 +159,7 @@ export async function readState(env, state, ms) {
         const p = JSON.parse(new TextDecoder().decode(unb64url(parts[0])));
         if (!p || typeof p !== "object" || !UUID.test(String(p.p)) || typeof p.b !== "string" || !/^[A-Za-z0-9_-]{1,50}$/.test(p.b) || !/^[0-9a-f]{32}$/.test(String(p.u)) || !/^[0-9a-f]{64}$/.test(String(p.n)) || !Number.isInteger(p.t)) { return null; }
         if (p.k !== undefined && p.k !== "ig") { return null; }
+        if (p.a !== undefined && p.a !== true) { return null; }
         if (p.t > ms + 60000 || p.t + CONNECT_TTL_MS < ms) { return null; }
         return p;
     } catch (e) { return null; }
@@ -220,6 +221,7 @@ async function startAction(env, deps, business, user, body, ms) {
     // The person is bound by a hash of their login reference: the reference itself never travels in an address.
     const payload = { p: id, b: business, u: await userMark(userRef), n: nonce, t: ms };
     if (igOnly) { payload.k = "ig"; }
+    if (wantAds) { payload.a = true; }   // the owner ticked Ads: remembered in the signed state so the result can be checked against what Facebook granted
     const state = await signState(env, payload);
     const q = new URLSearchParams({ client_id: appIdOf(env), redirect_uri: CONNECT_REDIRECT_URI, state, response_type: "code" });
     // Facebook Login for Business: when Nicole has made a configuration, its public id replaces the scope list (Meta's rule).
@@ -435,7 +437,9 @@ export async function socialMetaCallback(request, env, deps) {
         // The person's own token is not kept: only what the next screen needs, sealed, for 10 minutes.
         // The person's own login token is kept (sealed, 10 minutes, then sealed on the connection) ONLY when an ads permission was granted.
         const adsGranted = granted.includes("ads_read") || granted.includes("ads_management");
-        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag, by: { n: by.name, e: by.email, s: by.state }, ut: adsGranted ? long.token : null }));
+        // ar: the owner ticked Ads. cfg: a Facebook Login for Business configuration id was in use, so Meta used the configuration's own permission list and the
+        // scope list built here was ignored (UNPROVEN whether that configuration holds email and the ads permissions).
+        const sealed = await deps.seal(env, JSON.stringify({ u: String(me.data.id), g: granted, pages, diag, by: { n: by.name, e: by.email, s: by.state }, ut: adsGranted ? long.token : null, ar: st.a === true, cfg: DIGITS.test(loginConfigOf(env)) }));
         await env.DB.prepare("UPDATE social_connect_pending SET sealed_pages = ? WHERE id = ? AND business_id = ?").bind(sealed, row.id, row.business_id).run();
         return backToPortal(row.id);
     } catch (e) {
@@ -592,7 +596,20 @@ async function pickAction(env, deps, business, user, body, ms) {
         const by = data.by && typeof data.by === "object" ? connectedByFrom({ name: data.by.n, email: data.by.e }) : connectedByFrom(null);
         const adsSealed = typeof data.ut === "string" && data.ut ? await deps.seal(env, data.ut) : null;
         const saved = await saveSocialConnectedBy(env, business, [own.facebook].concat(ig ? [own.instagram] : []), by, adsSealed);
-        return deps.jsonOk({ connected: true, connected_by: { name: by.name, email: by.email, state: by.state, saved: saved.saved, skipped: saved.skipped }, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, webhook_detail: sub.ok ? "" : "subscribed_apps: " + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : ""), features: featuresOf(granted, !!ig) });
+        // Loud, named: the owner ticked Ads and Facebook did not grant both ads permissions. If a login configuration was in use, that is the named cause.
+        let adsWarning = null;
+        if (data.ar === true && !(granted.includes("ads_read") && granted.includes("ads_management"))) {
+            const missing = ["ads_read", "ads_management"].filter((x) => !granted.includes(x));
+            console.log("social connect pick: Ads was ticked but Facebook did not grant " + missing.join(", ") + (data.cfg ? "; the Facebook Login for Business configuration is in use, so its own permission list decided and the scope list sent by Apex was ignored" : ""));
+            adsWarning = data.cfg
+                ? { code: "ads_not_granted_config", missing, config_in_use: true,
+                    en: "You ticked Ads, but Facebook did not grant " + missing.join(" and ") + ". Apex connects through a Facebook Login for Business configuration, and that configuration decides which permissions Facebook asks for: it does not include them yet. Apex has to add them to that configuration in Meta's dashboard. Ads stay off until then. Nothing else is affected.",
+                    pt: "Você marcou Anúncios, mas o Facebook não concedeu " + missing.join(" e ") + ". O Apex conecta por uma configuração de Login do Facebook para Empresas, e essa configuração decide quais permissões o Facebook pede: ela ainda não inclui essas. O Apex precisa adicioná-las a essa configuração no painel da Meta. Os anúncios ficam desligados até lá. Nada mais é afetado." }
+                : { code: "ads_not_granted", missing, config_in_use: false,
+                    en: "You ticked Ads, but Facebook did not grant " + missing.join(" and ") + ". Connect again and leave the ads permissions allowed on Facebook's screen.",
+                    pt: "Você marcou Anúncios, mas o Facebook não concedeu " + missing.join(" e ") + ". Conecte de novo e deixe as permissões de anúncios permitidas na tela do Facebook." };
+        }
+        return deps.jsonOk({ connected: true, ads_warning: adsWarning, connected_by: { name: by.name, email: by.email, state: by.state, saved: saved.saved, skipped: saved.skipped }, facebook: page.name || "Facebook Page", instagram: !!ig, instagram_handle: ig ? ig.username : "", webhook_subscribed: !!sub.ok, webhook_detail: sub.ok ? "" : "subscribed_apps: " + sub.kind + (sub.status ? ", HTTP " + sub.status : "") + (sub.code !== null && sub.code !== undefined ? ", Meta code " + sub.code : ""), features: featuresOf(granted, !!ig) });
     } catch (e) {
         log("pick failed", e);
         await done();

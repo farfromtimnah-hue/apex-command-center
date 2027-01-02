@@ -34,6 +34,9 @@ function ads(p, s) {
                 const list = auth === "Bearer " + ADS_B ? s.accountsB : s.accounts;
                 return reply({ data: list });
             }
+            // reading a campaign back, and listing campaigns by name (the cleanup's calls)
+            if (method === "GET" && /^\/\d+$/.test(path)) { if (s.readback === "fail") { return err(500, 2, "read back failed"); } p.ads.read = (p.ads.read || 0) + 1; return reply({ id: path.slice(1), status: s.readback === "notdeleted" || !p.ads.deleted || !p.ads.deleted.has(path.slice(1)) ? "PAUSED" : "DELETED" }); }
+            if (method === "GET" && /^\/act_\d+\/campaigns$/.test(path)) { return s.listFail ? s.listFail : reply({ data: s.findByName && p.ads.lastName ? [{ id: "777000111", name: p.ads.lastName }, { id: "1", name: "Other campaign" }] : [] }); }
             const kinds = [[/^\/act_\d+\/campaigns$/, "campaign"], [/^\/act_\d+\/adsets$/, "adset"], [/^\/act_\d+\/adcreatives$/, "creative"], [/^\/act_\d+\/ads$/, "ad"], [/^\/\d+$/, "delete"]];
             for (const [re, kind] of kinds) {
                 if (method === "POST" && re.test(path)) {
@@ -41,7 +44,9 @@ function ads(p, s) {
                     const q = (s.next && s.next[kind]) || [];
                     if (q.length) { const r = q.shift(); if (r !== "ok") { return r; } }
                     p.ads.n++;
-                    return reply(kind === "delete" ? { success: true } : { id: String(1200000000000 + p.ads.n) });
+                    if (kind === "delete") { (p.ads.deleted = p.ads.deleted || new Set()).add(path.slice(1)); return reply({ success: true }); }
+                    if (kind === "campaign" && s.noId) { p.ads.lastName = body.name; return reply({ success: true }); }
+                    return reply({ id: String(1200000000000 + p.ads.n) });
                 }
             }
         }
@@ -57,7 +62,7 @@ function world(o) {
     const env = makeClientEnv(x.extra, x.kit);
     const ids = connectClient(env, CLIENT, { scopes: x.scopes || ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "ads_read", "ads_management", "instagram_basic", "instagram_content_publish"] });
     if (!(x.kit && x.kit.noBoost)) { env.raw.prepare("UPDATE social_connection SET ads_sealed_token = ? WHERE id = ?").run(x.noAdsToken ? null : "sealed:" + ADS, ids.facebook); }
-    const p = ads(clientPlatform(env), { accounts: x.accounts === undefined ? [ACC(111)] : x.accounts, accountsB: [ACC(999)], next: x.next || {}, accountsFail: x.accountsFail, throws: x.throws });
+    const p = ads(clientPlatform(env), { accounts: x.accounts === undefined ? [ACC(111)] : x.accounts, accountsB: [ACC(999)], next: x.next || {}, accountsFail: x.accountsFail, throws: x.throws, readback: x.readback, noId: x.noId, listFail: x.listFail, findByName: x.findByName });
     p.deps.now = () => x.now || T0;
     const item = (id, o2) => {
         const y = Object.assign({ conn: ids.facebook, biz: CLIENT, status: "published", format: "fb_post", post: PAGE + "_7001", caption: "Spring special: free gutter check" }, o2 || {});
@@ -183,12 +188,47 @@ for (const step of [1, 2, 3, 4]) {
         const row = one(w.env, "SELECT * FROM sched_boost");
         const made = ["campaign"].concat(step > 2 ? ["ad set"] : [], step > 3 ? ["creative"] : []);
         t("step " + step + " fails (cleanup " + (cleanupOk ? "works" : "fails") + "): 502, says nothing was turned on or spent and which step failed", [r.status, /Nothing was turned on and nothing was spent\./.test(r.json.error_en), new RegExp("Step " + step + " of 4 \\(" + ["campaign", "ad set", "creative", "ad"][step - 1] + "\\) failed").test(r.json.error_en), /Nada foi ligado e nada foi gasto\./.test(r.json.error_pt), r.json.step], [502, true, true, true, step]);
-        t("  and it says what was created and whether the cleanup worked", [step === 1 ? /Nothing was created\./.test(r.json.error_en) : cleanupOk ? new RegExp("The paused " + made.join(" and ") + (made.length > 1 ? " were" : " was") + " removed\\.").test(r.json.error_en) : /Removing it failed, so delete it in Facebook Ads Manager\./.test(r.json.error_en), r.json.cleanup], [true, step === 1 ? "nothing_to_clean" : cleanupOk ? "removed" : "not_removed"]);
+        const words = step === 1 ? /Nothing was created\./.test(r.json.error_en)
+            : cleanupOk ? /The paused campaign was set to deleted, and Facebook's read back confirmed it\./.test(r.json.error_en) && (step > 2) === /The ad set under it belongs to the campaign/.test(r.json.error_en) && (step > 3) === /The ad creative stays in your ad account/.test(r.json.error_en) && !/were removed|was removed/.test(r.json.error_en)
+            : /A paused campaign was created and removing it failed, so delete it in Facebook Ads Manager\./.test(r.json.error_en);
+        t("  and it says exactly what was done (the campaign only; the creative is named as still there), and whether the cleanup worked", [words, r.json.cleanup, /Apex/.test(r.json.error_pt) || /campanha|Nada foi criado/.test(r.json.error_pt)], [true, step === 1 ? "nothing_to_clean" : cleanupOk ? "removed" : "not_removed", true]);
+        t("  and the cleanup READ THE CAMPAIGN BACK and the ledger records the delete and the read back (or the failed delete)", step === 1 ? [w.p.ads.read || 0] : [cleanupOk ? w.p.ads.read : (w.p.ads.read || 0), /delete the paused campaign/.test(r.json.details_en), cleanupOk ? /read it back\) answered HTTP 200/.test(r.json.details_en) : !/read it back/.test(r.json.details_en)], step === 1 ? [0] : [cleanupOk ? 1 : 0, true, true]);
         t("  and the calls: the failing call is named with its status and Meta code and subcode, the delete is the last call", [new RegExp("Step " + step + ": POST /act_111/" + ["campaigns", "adsets", "adcreatives", "ads"][step - 1] + " answered HTTP 400, Meta code " + CODE + ", subcode 33").test(r.json.details_en), createCalls(w).length, step > 1 ? createCalls(w).slice(-1)[0].kind : "none"], [true, step + (step > 1 ? 1 : 0), step > 1 ? "delete" : "none"]);
         t("  and the cleanup sets the campaign to DELETED, never anything else", step > 1 ? createCalls(w).slice(-1)[0].body : null, step > 1 ? { status: "DELETED" } : null);
         t("  and the row is closed: status " + (step === 1 ? "failed" : "partial") + ", the ids created are kept, the ledger is stored", [row.status, row.campaign_id === null, JSON.parse(row.step_ledger_json).length >= step + 1], [step === 1 ? "failed" : "partial", step === 1, true]);
         t("  and the details are in the answer and the log", [/Step 0: GET \/me\/adaccounts/.test(r.json.details_en), logged.some((l) => l.indexOf("social boost create " + (step === 1 ? "failed" : "partial")) !== -1 && /answered HTTP 400/.test(l))], [true, true]);
     }
+}
+
+// ============ the cleanup on every path after a campaign may exist (review fixes 1 to 5) ==========================================================
+{
+    // an exception after the campaign exists (the row update fails): the campaign is deleted, read back and recorded
+    const w = world();
+    const real = w.env.DB.prepare.bind(w.env.DB);
+    w.env.DB.prepare = (sql) => { if (/^UPDATE sched_boost SET campaign_id = \?/.test(sql)) { throw new Error("D1 exploded"); } return real(sql); };
+    const r = await R(w, "client:test", "create", { body: GOOD });
+    t("an exception after the campaign exists: 500, the campaign is set to deleted and read back, and the words say so", [r.status, r.json.code, r.json.cleanup, /The paused campaign was set to deleted, and Facebook's read back confirmed it\./.test(r.json.error_en), /Nothing was turned on and nothing was spent\./.test(r.json.error_en), w.p.ads.read, /delete the paused campaign/.test(r.json.details_en), /read it back/.test(r.json.details_en)], [500, "unexpected", "removed", true, true, 1, true, true]);
+    t("  and the row is closed as partial with the ledger, never stuck creating", one(w.env, "SELECT status s FROM sched_boost").s, "partial");
+    const w2 = world();
+    const g = await R(w2, "client:test", "create", { body: GOOD });
+    t("(control) the normal run still ends created_paused and never deletes a finished boost", [g.status, createCalls(w2).filter((c) => c.kind === "delete").length, w2.p.ads.read || 0], [200, 0, 0]);
+    // the delete is accepted but the read back does not show DELETED
+    const w3 = world({ next: { creative: [err(400, 100, "Invalid parameter for step 3", 33)] }, readback: "notdeleted" });
+    const r3 = await R(w3, "client:test", "create", { body: GOOD });
+    t("the delete accepted but the read back does not show DELETED: says so, cleanup unconfirmed, tells the person to check", [r3.json.cleanup, /read back did not show it as deleted\. Check Facebook Ads Manager\./.test(r3.json.error_en), /não mostrou que ela foi apagada/.test(r3.json.error_pt)], ["unconfirmed", true, true]);
+    const w4 = world({ next: { ad: [err(400, 100, "Invalid parameter for step 4", 33)] }, readback: "fail" });
+    const r4 = await R(w4, "client:test", "create", { body: GOOD });
+    t("the read back itself failing is recorded with its call, status and count, and is not claimed as removed", [r4.json.cleanup, /read it back\) answered HTTP 500, Meta code 2, 0 items/.test(r4.json.details_en), /The ad creative stays in your ad account/.test(r4.json.error_en), /were removed|was removed/.test(r4.json.error_en)], ["unconfirmed", true, true, false]);
+    // an unreadable step 1 answer: the campaign may exist; it is looked up by its name and deleted
+    const w5 = world({ noId: true, findByName: true });
+    const r5 = await R(w5, "client:test", "create", { body: GOOD });
+    t("step 1 answered yes with no id and the campaign is found by its name: it is deleted and read back, the ledger has the look up, and the words never say Nothing was created", [r5.status, r5.json.cleanup, /look for the campaign by its name\) answered HTTP 200, 2 items/.test(r5.json.details_en), /delete the paused campaign/.test(r5.json.details_en), /Nothing was created/.test(r5.json.error_en), r5.json.step], [502, "removed", true, true, false, 1]);
+    const w6 = world({ noId: true });
+    const r6 = await R(w6, "client:test", "create", { body: GOOD });
+    t("step 1 answered yes with no id and no campaign of that name is found: it says it cannot tell whether one was created and names the campaign to look for, never Nothing was created", [r6.json.cleanup, /cannot tell whether a paused campaign named "Apex boost: /.test(r6.json.error_en), /Nothing was created/.test(r6.json.error_en), /não sabe se uma campanha pausada chamada/.test(r6.json.error_pt), one(w6.env, "SELECT status s FROM sched_boost").s], ["unknown", true, false, true, "partial"]);
+    const w7 = world({ noId: true, listFail: err(500, 2, "list failed") });
+    const r7 = await R(w7, "client:test", "create", { body: GOOD });
+    t("the look up failing is recorded (call, status, count) and the same honest words are shown", [r7.json.cleanup, /look for the campaign by its name\) answered HTTP 500, Meta code 2, 0 items/.test(r7.json.details_en)], ["unknown", true]);
 }
 
 // ============ every error family ============================================================================================================
@@ -389,7 +429,7 @@ for (const f of FAMILIES) {
     t("not ticked: no ads permission", new URL(n.json.url).searchParams.get("scope").split(",").filter((x) => /^ads_/.test(x)), []);
     const bad = await portal(w.env, w.p, "client:test", "POST", "/api/portal/social/connect/start", { body: { ads: "yes" } });
     t("ads must be true or false", bad.status, 400);
-    t("there is one scope builder: scopesForPurposes", [(read("worker/social-connect.mjs").match(/scopesForPurposes\(\["ads_read", "ads_manage"\]\)/g) || []).length, ((read("worker/social-connect.mjs").replace(/\/\/[^\n]*/g, "").match(/"ads_management"/g) || []).length === (read("worker/social-connect.mjs").match(/granted\.includes\("ads_management"\)/g) || []).length && /granted\.includes\("ads_management"\)/.test(read("worker/social-connect.mjs")))], [1, true]);
+    t("there is one scope builder: scopesForPurposes (the ads names are never written into the scope list by hand)", [(read("worker/social-connect.mjs").match(/scopesForPurposes\(\["ads_read", "ads_manage"\]\)/g) || []).length, /q\.set\("scope"[^\n]*"ads_(read|management)"/.test(read("worker/social-connect.mjs"))], [1, false]);
 }
 // ============ no token, email or secret anywhere =============================================================================================
 {

@@ -255,7 +255,8 @@ async function metaStep(ctx, ledger, n, kind, path, params, ids) {
     const made = r.ok && r.data && r.data.id && /^\d{1,40}$/.test(String(r.data.id)) ? String(r.data.id) : null;
     const rec = stepRecord(n, "POST " + path, r.ok && !made ? { ok: false, kind: "other", status: r.status, message: "unreadable answer: no id" } : r, made ? ids(made) : null);
     ledger.push(rec);
-    return r.ok && !made ? { ok: false, kind: "other", status: r.status, message: "unreadable answer: no id" } : Object.assign({}, r, { id: made });
+    // unreadable: Facebook said yes but gave no id, so the object may exist and Apex does not know its id (the cleanup looks it up by name)
+    return r.ok && !made ? { ok: false, kind: "other", status: r.status, message: "unreadable answer: no id", unreadable: true } : Object.assign({}, r, { id: made });
 }
 
 async function createBoost(ctx, p) {
@@ -283,25 +284,59 @@ async function createBoost(ctx, p) {
         logLedger("create " + status + " for item " + String(item.id).slice(0, 40), ledger);
         return Object.assign({ boost_id: boostId, status, ledger }, detailsOf(ledger), extra || {});
     };
+    const norm = (r) => (r && r.ok === false && r.status === undefined ? { ok: false, kind: r.kind, status: 0 } : r);
+    // Every path after a campaign may exist ends here: find it if its id was not read, set it to DELETED once, READ IT BACK, and record each call.
+    // Returns one word: nothing_to_clean, removed (read back shows DELETED), unconfirmed (the delete was accepted, the read back did not show DELETED),
+    // not_removed (the delete failed), unknown (an unreadable answer and no single campaign of this name could be found).
+    const cleanupCampaign = async (step, unreadableStep) => {
+        try {
+            if (!made.campaign_id && unreadableStep === 1) {
+                // Step 1 got a yes with no id: look for the campaign by its own name (read only).
+                const look = await callGraph(ctx.g, env, conn, "ads_manage", "GET", "/" + account.id + "/campaigns", { fields: "id,name", limit: 50 });
+                const list = look.ok && look.data && Array.isArray(look.data.data) ? look.data.data : null;
+                const hit = list ? list.filter((c) => c && c.name === label && /^\d{1,40}$/.test(String(c.id))) : [];
+                ledger.push(stepRecord(step, "GET /" + account.id + "/campaigns (look for the campaign by its name)", norm(look), null, list ? list.length + " campaigns listed, " + hit.length + " with this name" : "no list"));
+                ledger[ledger.length - 1].items = list ? list.length : 0;
+                if (hit.length === 1) { made.campaign_id = String(hit[0].id); }
+                else { return "unknown"; }
+            }
+            if (!made.campaign_id) { return "nothing_to_clean"; }
+            const del = await callGraph(ctx.g, env, conn, "ads_manage", "POST", "/" + made.campaign_id, guardedParams("cleanup", { status: STATUS_DELETED }));
+            ledger.push(stepRecord(step, "POST /" + made.campaign_id + " (delete the paused campaign)", norm(del), null, "cleanup"));
+            if (!del.ok) { return "not_removed"; }
+            const back = await callGraph(ctx.g, env, conn, "ads_manage", "GET", "/" + made.campaign_id, { fields: "status" });
+            const seenStatus = back.ok && back.data ? String(back.data.status || "") : "";
+            ledger.push(stepRecord(step, "GET /" + made.campaign_id + " (read it back)", norm(back), null, back.ok ? "status " + seenStatus.replace(/[^A-Z_]/g, "").slice(0, 20) : "read back failed"));
+            ledger[ledger.length - 1].items = back.ok ? 1 : 0;
+            return seenStatus === STATUS_DELETED ? "removed" : "unconfirmed";
+        } catch (e) {
+            ledger.push(stepRecord(step, "cleanup", { ok: false, kind: "other", status: 0, message: "cleanup stopped" }, null, scrub(e && e.message).slice(0, 100)));
+            return "not_removed";
+        }
+    };
+    // Says exactly what was done to what. UNPROVEN: that the ad set and ad of a deleted campaign are deleted with it (Meta's campaign page does not say);
+    // the creative belongs to the ad account, not to the campaign, so Apex never deletes it and names it as still there.
+    const cleanupWords = (cleanup, unreadable) => {
+        const kept = made.creative_id ? { en: " The ad creative stays in your ad account (it is not part of the campaign and cannot run by itself).", pt: " O criativo do anúncio fica na sua conta de anúncios (ele não faz parte da campanha e não roda sozinho)." } : { en: "", pt: "" };
+        const inside = made.adset_id ? { en: " The ad set under it belongs to the campaign and goes with it (Facebook's page does not say, so check Ads Manager).", pt: " O conjunto de anúncios dentro dela pertence à campanha e vai junto (a página do Facebook não diz, então confira no Gerenciador)." } : { en: "", pt: "" };
+        if (cleanup === "removed") { return { en: "The paused campaign was set to deleted, and Facebook's read back confirmed it." + inside.en + kept.en, pt: "A campanha pausada foi marcada como apagada, e a leitura de volta do Facebook confirmou." + inside.pt + kept.pt }; }
+        if (cleanup === "unconfirmed") { return { en: "Apex set the paused campaign to deleted, but Facebook's read back did not show it as deleted. Check Facebook Ads Manager." + inside.en + kept.en, pt: "O Apex marcou a campanha pausada como apagada, mas a leitura de volta do Facebook não mostrou que ela foi apagada. Confira no Gerenciador de Anúncios do Facebook." + inside.pt + kept.pt }; }
+        if (cleanup === "not_removed") { return { en: "A paused campaign was created and removing it failed, so delete it in Facebook Ads Manager." + inside.en + kept.en, pt: "Uma campanha pausada foi criada e a remoção falhou, então apague no Gerenciador de Anúncios do Facebook." + inside.pt + kept.pt }; }
+        if (cleanup === "unknown") { return { en: "Facebook's answer could not be read, so Apex cannot tell whether a paused campaign named \"" + label + "\" was created. Look for it in Facebook Ads Manager and delete it if it is there.", pt: "A resposta do Facebook não pôde ser lida, então o Apex não sabe se uma campanha pausada chamada \"" + label + "\" foi criada. Procure no Gerenciador de Anúncios do Facebook e apague se ela estiver lá." }; }
+        return unreadable ? { en: "Facebook's answer could not be read, so Apex cannot tell whether something was created. Look in Facebook Ads Manager.", pt: "A resposta do Facebook não pôde ser lida, então o Apex não sabe se algo foi criado. Confira no Gerenciador de Anúncios do Facebook." } : { en: "Nothing was created.", pt: "Nada foi criado." };
+    };
     const failed = async (step, r, extra) => {
         const words = boostFailureWords(step, r, {});
-        // Cleanup: the campaign (and with it its children) is set to DELETED once. Nothing was ever turned on.
-        let cleanup = "nothing_to_clean";
-        if (made.campaign_id) {
-            const del = await callGraph(ctx.g, env, conn, "ads_manage", "POST", "/" + made.campaign_id, guardedParams("cleanup", { status: STATUS_DELETED }));
-            ledger.push(stepRecord(step, "POST /" + made.campaign_id + " (delete the paused campaign)", del.ok === false && del.status === undefined ? { ok: false, kind: del.kind, status: 0 } : del, null, "cleanup"));
-            cleanup = del.ok ? "removed" : "not_removed";
-        }
-        const names = [made.campaign_id ? (STEP_NAME[1][0]) : null, made.adset_id ? STEP_NAME[2][0] : null, made.creative_id ? STEP_NAME[3][0] : null].filter(Boolean);
-        const namesPt = [made.campaign_id ? STEP_NAME[1][1] : null, made.adset_id ? STEP_NAME[2][1] : null, made.creative_id ? STEP_NAME[3][1] : null].filter(Boolean);
-        const status = made.campaign_id ? "partial" : "failed";
+        const cleanup = await cleanupCampaign(step, r && r.unreadable && step === 1 ? 1 : 0);
+        const names = [made.campaign_id ? STEP_NAME[1][0] : null, made.adset_id ? STEP_NAME[2][0] : null, made.creative_id ? STEP_NAME[3][0] : null].filter(Boolean);
+        const status = made.campaign_id || cleanup === "unknown" ? "partial" : "failed";
         const fin = await finish(status, { cleanup });
-        const tail = cleanup === "removed" ? "The paused " + names.join(" and ") + (names.length > 1 ? " were" : " was") + " removed." : cleanup === "not_removed" ? "What was created, paused: " + names.join(", ") + ". Removing it failed, so delete it in Facebook Ads Manager." : "Nothing was created.";
-        const tailPt = cleanup === "removed" ? "O(s) item(ns) pausado(s) (" + namesPt.join(" e ") + ") foram removidos." : cleanup === "not_removed" ? "O que foi criado, em pausa: " + namesPt.join(", ") + ". A remoção falhou, então apague no Gerenciador de Anúncios do Facebook." : "Nada foi criado.";
-        const en = "Nothing was turned on and nothing was spent. Step " + step + " of 4 (" + STEP_NAME[step][0] + ") failed: " + words.en + " " + tail;
-        const pt = "Nada foi ligado e nada foi gasto. A etapa " + step + " de 4 (" + STEP_NAME[step][1] + ") falhou: " + words.pt + " " + tailPt;
-        return deps.jsonErr2(pt + " [" + fin.details_pt + "]", en + " [" + fin.details_en + "]", 502, Object.assign({ code: words.family, step, cleanup, created: names, ledger: fin.ledger, details_en: fin.details_en, details_pt: fin.details_pt, boost_id: boostId, needs_reconnect: words.family === "token_expired" || words.family === "missing_scope" }, {}));
+        const w = cleanupWords(cleanup, !!(r && r.unreadable));
+        const en = "Nothing was turned on and nothing was spent. Step " + step + " of 4 (" + STEP_NAME[step][0] + ") failed: " + words.en + " " + w.en;
+        const pt = "Nada foi ligado e nada foi gasto. A etapa " + step + " de 4 (" + STEP_NAME[step][1] + ") falhou: " + words.pt + " " + w.pt;
+        return deps.jsonErr2(pt + " [" + fin.details_pt + "]", en + " [" + fin.details_en + "]", 502, { code: words.family, step, cleanup, created: names, ledger: fin.ledger, details_en: fin.details_en, details_pt: fin.details_pt, boost_id: boostId, needs_reconnect: words.family === "token_expired" || words.family === "missing_scope" });
     };
+    let completed = false;   // true once all four steps worked and the row says created_paused: a later fault must never delete a finished boost
     try {
         // step 1, the campaign. Objective first, then the fallbacks only if Meta refuses the objective itself (code 100).
         let objective = CAMPAIGN_OBJECTIVE, c1 = null;
@@ -342,6 +377,7 @@ async function createBoost(ctx, p) {
         if (!c4.ok) { return await failed(4, c4); }
         made.ad_id = c4.id;
         const fin = await finish("created_paused", {});
+        completed = true;
         try {
             await env.DB.prepare("INSERT INTO sched_log (id, business_id, item_id, at, actor, event, detail, caption_hash) VALUES (?, ?, ?, ?, ?, 'boost_created_paused', ?, NULL)")
                 .bind(crypto.randomUUID(), biz, item.id, new Date(ms).toISOString(), actor, ("account " + account.id + ", " + formatUsd(b.cents, account.currency) + " x " + b.days + " days").slice(0, 200)).run();
@@ -353,12 +389,17 @@ async function createBoost(ctx, p) {
             after_en: "It is paused. Turn it on there when you are ready.", after_pt: "Está em pausa. Ative lá quando estiver pronto."
         }));
     } catch (e) {
-        // A guard refusal or an unexpected fault: nothing after the last recorded step was sent. The record is closed so it does not block a retry forever.
+        // A guard refusal or an unexpected fault. If a campaign exists it is cleaned up here as well (delete, read back, record), and the words say what was done.
         const kind = e instanceof BoostGuardError ? "guard" : "fault";
         console.log("social boost create stopped (" + kind + "): " + scrub(e && e.message).slice(0, 120));
         ledger.push(stepRecord(0, "internal", { ok: false, kind: "other", status: 0, message: kind }, null, scrub(e && e.message).slice(0, 100)));
-        const fin = await finish(made.campaign_id ? "partial" : "failed", {}).catch(() => ({ ledger, details_en: "", details_pt: "" }));
-        return deps.jsonErr2("Nada foi ligado e nada foi gasto. Algo inesperado parou o processo [" + fin.details_pt + "].", "Nothing was turned on and nothing was spent. Something unexpected stopped the process [" + fin.details_en + "].", 500, { code: kind === "guard" ? "guard_refused" : "unexpected", ledger: fin.ledger });
+        if (completed) {
+            return deps.jsonErr2("O anúncio em pausa foi criado, mas o Apex não conseguiu montar a resposta. Confira no Gerenciador de Anúncios do Facebook. Nada foi ligado e nada foi gasto.", "The paused ad was created, but Apex could not build the answer. Check Facebook Ads Manager. Nothing was turned on and nothing was spent.", 500, { code: "unexpected_after_created", created: true, cleanup: "not_needed", ledger });
+        }
+        const cleanup = await cleanupCampaign(0, 0);
+        const fin = await finish(made.campaign_id ? "partial" : "failed", { cleanup }).catch(() => ({ ledger, details_en: "", details_pt: "" }));
+        const w = cleanupWords(cleanup, false);
+        return deps.jsonErr2("Nada foi ligado e nada foi gasto. Algo inesperado parou o processo. " + w.pt + " [" + fin.details_pt + "]", "Nothing was turned on and nothing was spent. Something unexpected stopped the process. " + w.en + " [" + fin.details_en + "]", 500, { code: kind === "guard" ? "guard_refused" : "unexpected", cleanup, ledger: fin.ledger, details_en: fin.details_en, details_pt: fin.details_pt });
     }
 }
 

@@ -12,6 +12,7 @@ import { deleteInboxConnectionData } from "../worker/social-inbox.mjs";
 const FB_USER = "10000000000000001";
 const USER_SHORT = "USER-SHORT-TOKEN-FAKE-5", USER_LONG = "USER-LONG-TOKEN-FAKE-6";
 const seen = [];
+const read = (f) => readFileSync(here(f), "utf8");
 
 function meta(env, o) {
     const p = clientPlatform(env);
@@ -158,6 +159,58 @@ const conn = (env, id) => one(env, "SELECT * FROM social_connection WHERE id = ?
     await whole(env, p);
     const full = await eraseSocialBusiness(env, { deleteInboxConnectionData }, CLIENT, T0);
     t("the full erase (Meta's data deletion, Disconnect) deletes the rows, and with them the email", [full.ok, rows(env, "SELECT id FROM social_connection WHERE business_id = ?", CLIENT).length], [true, 0]);
+}
+
+// ============ one migration applied without the other (review fix 4), with a YouTube channel connected =========================================================
+{
+    const yt = (env) => env.raw.prepare("INSERT INTO social_connection (id, business_id, network, account_key, language, name, account_id, sealed_token, sealed_refresh, scopes, state) VALUES (?, ?, 'youtube', 'main', 'en', 'My Channel', 'UC123', NULL, 'sealed:refresh', '[]', 'connected')").run(CLIENT + "-youtube", CLIENT);
+    for (const [label, kit, skipped] of [["only the email migration applied (no ads_sealed_token column)", { noBoost: true }, ["ads_sealed_token"]], ["only the boost migration applied (no email columns)", { noEmailColumns: true }, ["connected_email", "connected_email_state", "connected_by_name"]]]) {
+        const env = makeClientEnv(null, kit); const p = meta(env, { me: { id: FB_USER, name: "Ana Lee", email: "ana@example.com" } });
+        await whole(env, p); yt(env);
+        if (kit.noBoost) { env.raw.prepare("UPDATE social_connection SET connected_email = 'ana@example.com', connected_by_name = 'Ana Lee' WHERE id = ?").run(CLIENT + "-facebook"); }
+        else { env.raw.prepare("UPDATE social_connection SET ads_sealed_token = 'sealed:ADS' WHERE id = ?").run(CLIENT + "-facebook"); }
+        const er = await eraseSocialBusiness(env, { deleteInboxConnectionData }, CLIENT, T0, { keepConnectionRows: true });
+        const row = conn(env);
+        const left = kit.noBoost ? [row.connected_email, row.connected_by_name] : [row.ads_sealed_token];
+        t("the erase that keeps rows, " + label + ": every column that exists is cleared, the ones that do not are skipped and named, nothing is left behind", [er.ok, left.every((x) => x === null), er.columns_skipped, row.sealed_token, one(env, "SELECT sealed_refresh r FROM social_connection WHERE id = ?", CLIENT + "-youtube").r], [true, true, skipped, null, "sealed:refresh"]);
+    }
+    const env = makeClientEnv(); const p = meta(env, { me: { id: FB_USER, name: "Ana Lee", email: "ana@example.com" } });
+    await whole(env, p); yt(env);
+    env.raw.prepare("UPDATE social_connection SET ads_sealed_token = 'sealed:ADS' WHERE id = ?").run(CLIENT + "-facebook");
+    const dis = await P(env, p, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    t("Disconnect with a YouTube channel connected removes the Facebook and Instagram rows with their email and ads login, and keeps only the channel", [dis.status, rows(env, "SELECT id FROM social_connection WHERE business_id = ?", CLIENT).map((x) => x.id), JSON.stringify(rows(env, "SELECT * FROM social_connection")).includes("ana@example.com"), JSON.stringify(rows(env, "SELECT * FROM social_connection")).includes("sealed:ADS")], [200, [CLIENT + "-youtube"], false, false]);
+    // a reconnect without the Ads tick drops the older ads login
+    const env2 = makeClientEnv(); const p2 = meta(env2, { me: { id: FB_USER, name: "Ana Lee" }, granted: CONNECT_SCOPES.concat(["ads_read", "ads_management"]) });
+    await whole(env2, p2, { ads: true });
+    const had = conn(env2).ads_sealed_token;
+    const p3 = meta(env2, { me: { id: FB_USER, name: "Ana Lee" } });
+    await P(env2, p3, "client:test", "POST", "/disconnect", { body: { confirm: true } });
+    await whole(env2, p3);
+    t("Ads ticked and granted: the ads login is kept sealed; a later connect without Ads leaves none stored", [/^sealed:/.test(had), conn(env2).ads_sealed_token], [true, null]);
+}
+
+// ============ Ads ticked but not granted, with and without a login configuration (review fix 3) ==================================================================
+{
+    const grantedNoAds = CONNECT_SCOPES.slice();
+    for (const withConfig of [false, true]) {
+        const env = makeClientEnv(withConfig ? { SOCIAL_META_LOGIN_CONFIG_ID: "123456789" } : null); const p = meta(env, { me: { id: FB_USER, name: "Ana Lee" }, granted: grantedNoAds });
+        const w = await whole(env, p, { ads: true });
+        const warn = w.pick.json.ads_warning;
+        t("Ads ticked, Facebook granted no ads permission, " + (withConfig ? "a login configuration is in use" : "the scope list was used") + ": a named warning, never silent", [w.pick.status, warn && warn.code, warn && warn.config_in_use, warn && warn.missing], [200, withConfig ? "ads_not_granted_config" : "ads_not_granted", withConfig, ["ads_read", "ads_management"]]);
+        t("  and the words name the cause in both languages", withConfig ? [/Facebook Login for Business configuration/.test(warn.en), /that configuration decides which permissions/.test(warn.en), /configuração de Login do Facebook para Empresas/.test(warn.pt), /no painel da Meta/.test(warn.pt)] : [/Connect again and leave the ads permissions allowed/.test(warn.en), /Conecte de novo e deixe as permissões de anúncios permitidas/.test(warn.pt)], withConfig ? [true, true, true, true] : [true, true]);
+        t("  and the log says so with the missing names", logged.some((l) => /Ads was ticked but Facebook did not grant ads_read, ads_management/.test(l) && (withConfig ? /configuration is in use/.test(l) : !/configuration is in use/.test(l))), true);
+        t("  and the ads login is not stored (nothing was granted)", conn(env).ads_sealed_token, null);
+    }
+    const env = makeClientEnv(); const p = meta(env, { me: { id: FB_USER, name: "Ana Lee" }, granted: grantedNoAds });
+    const w = await whole(env, p);
+    t("Ads NOT ticked: no warning at all", w.pick.json.ads_warning, null);
+    const env2 = makeClientEnv(); const p2 = meta(env2, { me: { id: FB_USER, name: "Ana Lee" }, granted: CONNECT_SCOPES.concat(["ads_read", "ads_management"]) });
+    const w2 = await whole(env2, p2, { ads: true });
+    t("Ads ticked and granted: no warning", w2.pick.json.ads_warning, null);
+    const mode = read("social-client-mode.js");
+    t("the Connect screen shows the named warning in red after the connect (both languages come from the Worker)", /r\.body\.ads_warning\) \{ ui\.msg = t\(r\.body\.ads_warning\.pt, r\.body\.ads_warning\.en\); ui\.bad = true;/.test(mode), true);
+    const bogus = await P(makeClientEnv(), meta(makeClientEnv()), "client:test", "POST", "/start", { body: { ads: true } });
+    t("the signed state carries the Ads tick and nothing else new (a forged one is refused as before)", bogus.status, 200);
 }
 
 // ============ the words on the screens, both languages =================================================================================

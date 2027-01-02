@@ -44420,8 +44420,8 @@
             {
               "n": 1,
               "text": {
-                "en": "Connect Facebook in Estimates, Settings, Lead sources, and allow the ad numbers on Facebook's screen.",
-                "pt": "Conecte o Facebook em Orçamentos, Ajustes, Fontes de leads, e permita os números de anúncios na tela do Facebook."
+                "en": "Connect Facebook in Estimates, Settings, Lead sources, and allow the ad numbers on Facebook's screen if it asks. If your lead ads connection does not hold that permission, the screen tells you to open Social and connect Facebook there with Ads ticked.",
+                "pt": "Conecte o Facebook em Orçamentos, Ajustes, Fontes de leads, e permita os números de anúncios na tela do Facebook, se ela pedir. Se a sua conexão dos anúncios de cadastro não tiver essa permissão, a tela manda você abrir Social e conectar o Facebook lá com Anúncios marcado."
               },
               "image": null
             },
@@ -44452,8 +44452,16 @@
             {
               "n": 5,
               "text": {
-                "en": "If the screen says Reconnect to allow reading your ad numbers, disconnect and connect Facebook again.",
-                "pt": "Se a tela disser Reconecte para permitir a leitura dos seus números de anúncios, desconecte e conecte o Facebook de novo."
+                "en": "If the screen says to open Social, tap Open Social, connect Facebook with Ads ticked, and come back. If it says there is nothing to reconnect here, the ad numbers are not available yet for your account.",
+                "pt": "Se a tela mandar abrir Social, toque em Abrir Social, conecte o Facebook com Anúncios marcado e volte. Se ela disser que não há nada para reconectar aqui, os números de anúncios ainda não estão disponíveis para a sua conta."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Leads are counted for the same days as the spend. The last 7 and 30 days end yesterday, so today's leads are left out of them.",
+                "pt": "Os leads são contados nos mesmos dias do gasto. Os últimos 7 e 30 dias terminam ontem, então os leads de hoje ficam de fora."
               },
               "image": null
             }

@@ -4,7 +4,7 @@
 //   node scripts/test-social-ads-read.mjs
 import { readFileSync } from "node:fs";
 import { makeDb, build, hasFn } from "./fixtures/d1-shim.mjs";
-import { adsReadForClient, clearAdsReadCache, centsOf, formatMoney, costPerLead, joinLeads, leadCutoff, stateOfFailure, ledgerText } from "../worker/social-ads-read.mjs";
+import { adsReadForClient, clearAdsReadCache, centsOf, formatMoney, costPerLead, joinLeads, leadWindow, stateOfFailure, ledgerText } from "../worker/social-ads-read.mjs";
 import { RANGES, CACHE_MS } from "../worker/social-ads-constants.mjs";
 
 let pass = 0, fail = 0;
@@ -68,7 +68,7 @@ ok(costPerLead(10000, 4) === 2500 && costPerLead(10000, 3) === 3333 && costPerLe
     ok(j.rows[0].leads === 2 && j.rows[0].cpl_cents === 2500 && j.rows[0].cpl_text === "$25.00" && j.rows[1].leads === 0 && j.rows[1].cpl_cents === null && j.rows[1].no_leads === true && j.unmatched_leads === 3, "joinLeads: matched by campaign name (case and spaces ignored), zero leads, unmatched leads counted", j);
 }
 ok(RANGES["7d"] === "last_7d" && RANGES["30d"] === "last_30d" && RANGES.month === "this_month", "the three ranges map to Meta's presets");
-ok(leadCutoff("7d", NOW) === "2026-12-26 15:00:00" && leadCutoff("30d", NOW) === "2026-12-03 15:00:00" && leadCutoff("month", NOW) === "2027-01-01 00:00:00", "the lead window of each range (stored UTC text)");
+ok(JSON.stringify(leadWindow("7d", NOW)) === JSON.stringify({ since: "2026-12-26 00:00:00", until: "2027-01-02 00:00:00", from_day: "2026-12-26", to_day: "2027-01-01" }) && JSON.stringify(leadWindow("30d", NOW)) === JSON.stringify({ since: "2026-12-03 00:00:00", until: "2027-01-02 00:00:00", from_day: "2026-12-03", to_day: "2027-01-01" }) && JSON.stringify(leadWindow("month", NOW)) === JSON.stringify({ since: "2027-01-01 00:00:00", until: null, from_day: "2027-01-01", to_day: "2027-01-02" }), "the lead window of each range is the SAME days as the spend: last 7 and 30 days end yesterday (today is left out), this month runs to today");
 
 // ============ states =============================================================================================================================
 {   // (a) real data with matching leads
@@ -187,6 +187,64 @@ for (const c of [
     ok(multi.totals === null && multi.notes.includes("several_currencies_no_total") && multi.notes.includes("more_campaigns_not_read") && multi.rows.find((x) => x.name === "B").spend_text === "7.00 CAD", "several currencies: no total row, each row in its own currency code, paging noted", multi);
 }
 
+// ============ review fixes: the same days, and which connection is needed (never a loop) ====================================================
+{
+    clearAdsReadCache();
+    const d = world(); lead(d, "c1", "Roof", 0); lead(d, "c1", "Roof", 0); lead(d, "c1", "Roof", 3);   // two leads today, one three days ago
+    const g = graph({ any: { accounts: [ACC(1)], insights: { act_1: [ROW(1, "Roof", "30.00")] } } });
+    const r7 = await go(d, g, "7d");
+    ok(r7.rows[0].leads === 1 && r7.rows[0].cpl_text === "$30.00" && r7.leads_from === "2026-12-26" && r7.leads_to === "2027-01-01", "the last 7 days: today's leads are NOT counted against spend that leaves today out (1 lead, $30.00), and the first and last day counted are returned", [r7.rows[0], r7.leads_from, r7.leads_to]);
+    clearAdsReadCache();
+    const rm = await go(d, g, "month");
+    ok(rm.rows[0].leads === 2 && rm.rows[0].cpl_text === "$15.00" && rm.leads_to === "2027-01-02", "this month runs to today, so today's leads count (the 2 of today, not the one from December 30: $15.00)", [rm.rows[0], rm.leads_to]);
+    ok(/same days as the spend/.test(read("gm.js")) && /mesmos dias do gasto/.test(read("gm.js")), "the screen says the leads are counted for the same days as the spend, in both languages");
+}
+{   // the Lead Sync login lacks ads_read: the Social Connect ads login is used; with none, ONE named connection is asked for
+    const mk = (scopes, listed) => {
+        const d = world({ scopesA: scopes });
+        d.raw.exec("CREATE TABLE social_connection (id TEXT PRIMARY KEY, business_id TEXT NOT NULL, network TEXT, state TEXT, scopes TEXT, sealed_token TEXT, ads_sealed_token TEXT)");
+        return d;
+    };
+    const LISTED = "test-client-temp-001";
+    const addLs = (d, id, scopes) => d.raw.prepare("INSERT INTO gm_meta_connections (client_id, token_sealed, granted_scopes) VALUES (?, ?, ?)").run(id, "sealed:" + TOKEN_A, JSON.stringify(scopes));
+    const addSocial = (d, ads, scopes) => d.raw.prepare("INSERT INTO social_connection (id, business_id, network, state, scopes, sealed_token, ads_sealed_token) VALUES ('sc-1', ?, 'facebook', 'connected', ?, 'sealed:PAGE', ?)").run(LISTED, JSON.stringify(scopes), ads ? "sealed:SOCIALADS" : null);
+    clearAdsReadCache();
+    const d1 = mk(["pages_show_list"]); addLs(d1, LISTED, ["pages_show_list"]);
+    const gnone = graph({ any: {} });
+    const a = await go(d1, gnone, "30d", LISTED);
+    ok(a.state === "missing_scope" && a.fix === "social_connect" && gnone.calls.length === 0, "Lead Sync without ads_read and no Social ads login, a business on the Social list: missing_scope and the fix is named: the Social connection with Ads ticked, no call to Meta", [a.state, a.fix]);
+    clearAdsReadCache();
+    const d2 = mk(["pages_show_list"]); addLs(d2, "c9", ["pages_show_list"]);
+    const b = await go(d2, gnone, "30d", "c9");
+    ok(b.state === "missing_scope" && b.fix === "none", "a business with no Social tools and a Lead Sync login without ads_read: fix none (no Reconnect button is offered, so there is no loop)", [b.state, b.fix]);
+    clearAdsReadCache();
+    const d3 = mk(["pages_show_list"]); addLs(d3, LISTED, ["pages_show_list"]); addSocial(d3, true, ["ads_read", "ads_management"]);
+    const gs = graph({ ["Bearer SOCIALADS"]: { accounts: [ACC(7, { name: "Social Ads" })], insights: { act_7: [ROW(1, "Roof", "10.00")] } } });
+    const c = await adsReadForClient({ DB: d3.DB }, { fetch: gs.fetch, open, now: () => NOW, socialAppSecret: () => "APP-SECRET-SOCIAL" }, LISTED, "30d");
+    ok(c.state === "ok" && c.source === "social_connect" && c.account.name === "Social Ads" && gs.calls.length === 2 && gs.calls.every((x) => x.auth === "Bearer SOCIALADS"), "the Lead Sync login lacks ads_read but the Social Connect ads login has it: the numbers are read with that login and the answer names the source", [c.state, c.source]);
+    ok(gs.calls.every((x) => typeof x.query.appsecret_proof === "string" && x.query.appsecret_proof.length === 64), "the Social login's calls carry the app secret proof of the client app");
+    clearAdsReadCache();
+    const d4 = mk(["pages_show_list"]); addLs(d4, LISTED, ["pages_show_list"]); addSocial(d4, false, ["pages_show_list"]);
+    const e = await go(d4, gnone, "30d", LISTED);
+    ok(e.state === "missing_scope" && e.fix === "social_connect", "connected on Social without Ads ticked: the same one named fix", [e.state, e.fix]);
+    clearAdsReadCache();
+    const d5 = mk(["pages_show_list", "ads_read"]); addLs(d5, LISTED, ["pages_show_list", "ads_read"]); addSocial(d5, true, ["ads_read"]);
+    const gls = graph({ ["Bearer " + TOKEN_A]: { accounts: [ACC(1)], insights: { act_1: [ROW(1, "Roof", "5")] } } });
+    const f = await go(d5, gls, "30d", LISTED);
+    ok(f.state === "ok" && f.source === "lead_sync", "when the Lead Sync login holds ads_read it is used first", f.source);
+    clearAdsReadCache();
+    const d6 = mk(["pages_show_list"]); addSocial(d6, true, ["ads_read"]);
+    const g6 = graph({ ["Bearer SOCIALADS"]: { accounts: [ACC(7)], insights: { act_7: [ROW(1, "Roof", "10")] } } });
+    const h = await go(d6, g6, "30d", LISTED);
+    ok(h.state === "ok" && h.source === "social_connect", "no Lead Sync connection at all but a Social ads login: used", h.state);
+    clearAdsReadCache();
+    const d7 = mk(["pages_show_list"]); d7.raw.exec("DROP TABLE social_connection"); addLs(d7, LISTED, ["pages_show_list"]);
+    const i = await go(d7, gnone, "30d", LISTED);
+    ok(i.state === "missing_scope" && i.fix === "social_connect" && logged.some((l) => /the Social connection could not be read for the ads login \(no such table/.test(l)), "the Social table missing: named in the log, the same calm answer");
+    const gm = read("gm.js");
+    ok(/case "missing_scope"/.test(gm) && /openSocial/.test(gm) && /Abrir Social/.test(gm) && /Open Social/.test(gm) && /switchTab\("socialstats"\)/.test(gm), "the screen gives ONE button for the named connection (Open Social), and none when fix is none");
+}
+
 // ============ the wall: one business can never read another's numbers =========================================================================
 {
     clearAdsReadCache();
@@ -248,8 +306,8 @@ for (const c of [
     const gm = read("gm.js");
     const html = gm.slice(gm.indexOf("function gmMetaAdsWords"), gm.indexOf("function gmMetaCardHtml"));
     ok(["no_spend", "no_account", "not_connected", "missing_scope", "needs_reconnect", "tier_limited", "rate_limited", "unavailable", "refused"].every((s) => html.indexOf('case "' + s + '"') !== -1), "the screen has words for every state (real data, no spend, no account, not connected, missing scope, reconnect, tier, rate limit, unavailable, refused)");
-    ok(/Reconnect to allow reading your ad numbers/.test(html) && /No ad spend in this date range for " \+ name \+ "\. Numbers appear here once your ads run\./.test(html) && /No ad account found for this Facebook login\. Create one in Facebook Ads Manager, then reconnect\./.test(html), "the exact words of the prompt are there in English");
-    ok(/Reconecte para permitir a leitura dos seus números de anúncios/.test(html) && /Nenhum gasto com anúncios neste período para/.test(html), "and in Portuguese, with accents");
+    ok(/To see your ad numbers, open Social and connect Facebook with Ads ticked\./.test(html) && /No ad spend in this date range for " \+ name \+ "\. Numbers appear here once your ads run\./.test(html) && /No ad account found for this Facebook login\. Create one in Facebook Ads Manager, then reconnect\./.test(html) && /There is nothing to reconnect here\./.test(html), "the words are there in English: the named connection to open (changed 2027-01-02 from a plain Reconnect that could loop), no spend, no ad account")
+    ok(/Para ver os números de anúncios, abra Social e conecte o Facebook com Anúncios marcado\./.test(html) && /Nenhum gasto com anúncios neste período para/.test(html) && /Não há nada para reconectar aqui\./.test(html), "and in Portuguese, with accents")
     ok(/From your Facebook ad account/.test(html) && /last updated/.test(html) && /Da sua conta de anúncios do Facebook/.test(html), "the line 'From your Facebook ad account NAME, last updated TIME' in both languages");
     ok(!/innerHTML|insertAdjacentHTML/.test(html), "names, numbers and Meta's words are set with textContent only (no innerHTML in the new block)");
     ok(!/confirm\(|alert\(|prompt\(/.test(html) && !/[\u2013\u2014]/.test(html), "no browser pop-up and no long dash in the new block");
@@ -258,6 +316,19 @@ for (const c of [
     ok(!/style="|\.style\./.test(html), "no new inline style");
 }
 
+// ============ the privacy words say how each read works, and the Aprenda guides keep their accents ==================================================
+{
+    const pv = read("privacy.html");
+    ok(/the login of the lead ads connection \(Estimates, Settings, Lead sources\), if Facebook granted that login the ad numbers permission \(ads_read\); otherwise the login of the Social connection, which holds the ads permissions only if the owner ticked Ads when connecting it/.test(pv) && /If neither holds the permission, the screen says which connection to open and shows no numbers/.test(pv), "privacy (English): the ad numbers read follows the Lead Sync login first, then the Social connection's Ads login, and says what the screen does when neither has it");
+    ok(/o login da conex&atilde;o dos an&uacute;ncios de cadastro/.test(pv) && /caso contr&aacute;rio, o login da conex&atilde;o Social, que s&oacute; tem as permiss&otilde;es de an&uacute;ncios se o dono marcou An&uacute;ncios/.test(pv) && /a tela diz qual conex&atilde;o abrir/.test(pv), "privacy (Portuguese): the same, with accents");
+    ok(!/only if the owner ticks Ads when connecting, Apex also asks/.test(pv), "the older sentence that tied the ad numbers to the Ads tick alone is gone");
+    ok(/Apex stores nothing for the email \(the name is still kept/.test(pv) && /o nome continua guardado/.test(pv), "privacy: the email not shared sentence says the name is still kept, in both languages");
+    const guides = JSON.parse(read("help/guides.json")).guides.filter((g) => ["social-who-connected", "social-boost-post", "lead-ad-spend"].includes(g.id));
+    const all = JSON.stringify(guides);
+    ok(guides.length === 3 && !/[\u2013\u2014]/.test(all), "the three Aprenda guides exist and have no long dash");
+    ok(!/\b(nao|voce|voces|anuncio|anuncios|conexao|permissao|numero|numeros|orcamento|configuracao|acao|usuario|proximo)\b/i.test(JSON.stringify(guides.map((g) => [g.title.pt, g.summary.pt, g.keywords.pt, g.sections.map((x) => [x.title.pt, x.steps.map((y) => y.text.pt)])]))), "no Portuguese word of the three guides is missing its accent (a list of the usual ones)");
+    ok(guides.every((g) => g.sections[0].steps.every((st) => st.text.pt.length > 20 && st.text.en.length > 20)) && /Orçamentos, Ajustes, Fontes de leads/.test(JSON.stringify(guides)), "every step has both languages, and the menu names match the screen");
+}
 // ============ no token anywhere ==================================================================================================================
 ok(!logged.some((l) => /EAAADSTOKEN|Bearer/.test(l)), "no log line of the whole run holds a token");
 console.log = realLog;

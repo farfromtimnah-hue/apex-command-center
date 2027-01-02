@@ -55,6 +55,14 @@ export async function saveSocialConnectedBy(env, business, ids, info, adsSealed)
         out.skipped = isMissingColumn(e) ? "columns_missing" : "write_failed";
         console.log("social connect: who connected was not saved (" + out.skipped + ", 0 of " + ids.length + " connection rows updated); the connection itself is kept");
     }
+    // A reconnect WITHOUT ads must not keep the older ads login: it could no longer be used (the scopes are overwritten) but it would sit stored.
+    if (!adsSealed) {
+        try {
+            for (const id of ids) { await env.DB.prepare("UPDATE social_connection SET ads_sealed_token = NULL WHERE id = ? AND business_id = ?").bind(id, business).run(); }
+        } catch (e) {
+            if (!isMissingColumn(e)) { console.log("social connect: an older ads login could not be cleared (write_failed, 0 of " + ids.length + " connection rows updated)"); }
+        }
+    }
     // The person's own login token, sealed, only when ads were asked for and granted (for the ads purposes). Same tolerance.
     if (adsSealed) {
         try {

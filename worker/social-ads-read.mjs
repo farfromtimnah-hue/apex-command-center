@@ -14,7 +14,8 @@
 // The lead rows carry the campaign NAME only (the campaign id is not stored on gm_leads), so leads are matched by name and the
 // screen says so.
 
-import { metaGraph } from "./social-meta.mjs";
+import { metaGraph, connectionScopes } from "./social-meta.mjs";
+import { isSocialClientBusiness } from "./social-business.mjs";
 import { ADACCOUNT_FIELDS, ADACCOUNT_ACTIVE, INSIGHTS_FIELDS, INSIGHTS_LEVEL, RANGES, CACHE_MS } from "./social-ads-constants.mjs";
 
 const MAX_ACCOUNTS = 3;
@@ -85,14 +86,19 @@ export function joinLeads(campaigns, leadRows) {
     return { rows, unmatched_leads: unmatched };
 }
 
-// ---- the window of leads for a range (UTC text cutoffs of the stored created_at) ------------------------------------------------
-export function leadCutoff(range, ms) {
+// ---- the window of leads for a range ---------------------------------------------------------------------------------------------
+// Meta's last_7d and last_30d presets END YESTERDAY (they leave today out; UNPROVEN on a live account, it is Meta's documented behavior for the
+// presets but the insights page read on 01/02/2027 does not list it), and this_month runs to today. The leads are counted for the SAME days,
+// so cost per lead never divides yesterday's spend by today's leads. The days are UTC days of the stored created_at; Meta cuts its days in the
+// ad account's own time zone, so the edge can differ by hours (UNPROVEN how much). The screen shows the first and last day counted.
+const utcDay = (ms) => { const d = new Date(ms); return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0") + "-" + String(d.getUTCDate()).padStart(2, "0"); };
+const utcStamp = (ms) => new Date(ms).toISOString().replace("T", " ").slice(0, 19);
+export function leadWindow(range, ms) {
     const d = new Date(ms);
-    let since;
-    if (range === "7d") { since = ms - 7 * 86400000; }
-    else if (range === "month") { since = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }
-    else { since = ms - 30 * 86400000; }
-    return new Date(since).toISOString().replace("T", " ").slice(0, 19);
+    const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    if (range === "month") { const first = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); return { since: utcStamp(first), until: null, from_day: utcDay(first), to_day: utcDay(today) }; }
+    const n = range === "7d" ? 7 : 30;
+    return { since: utcStamp(today - n * 86400000), until: utcStamp(today), from_day: utcDay(today - n * 86400000), to_day: utcDay(today - 86400000) };
 }
 
 async function loadConnection(env, clientId) {
@@ -107,9 +113,23 @@ async function loadConnection(env, clientId) {
         return { ok: true, row: row || null };
     } catch (e) { return { ok: false, why: String((e && e.message) || e).replace(/[A-Za-z0-9_-]{30,}/g, "[removed]").slice(0, 120) }; }
 }
-async function loadLeadCounts(env, clientId, cutoff) {
+// The Social Connect's own ads login of this business (the Ads tick box): used when the Lead Sync login does not hold ads_read.
+// Only a business on the Social client list has one. Never throws; a missing table or column is "none".
+async function loadSocialAds(env, clientId) {
+    if (!isSocialClientBusiness(clientId)) { return { listed: false, sealed: null, connected: false }; }
     try {
-        const res = await env.DB.prepare("SELECT meta_campaign_name AS name, COUNT(*) AS n FROM gm_leads WHERE client_id = ? AND meta_campaign_name IS NOT NULL AND meta_campaign_name <> '' AND created_at >= ? GROUP BY meta_campaign_name").bind(clientId, cutoff).all();
+        const row = await env.DB.prepare("SELECT id, scopes, ads_sealed_token FROM social_connection WHERE business_id = ? AND network = 'facebook' AND sealed_token IS NOT NULL AND state <> 'not_connected' LIMIT 1").bind(clientId).first();
+        if (!row) { return { listed: true, sealed: null, connected: false }; }
+        const has = connectionScopes(row).includes("ads_read");
+        return { listed: true, sealed: row.ads_sealed_token && has ? row.ads_sealed_token : null, connected: true };
+    } catch (e) {
+        console.log("social ads read: the Social connection could not be read for the ads login (" + String((e && e.message) || e).replace(/[A-Za-z0-9_-]{30,}/g, "[removed]").slice(0, 100) + "); only the Lead Sync login is used");
+        return { listed: true, sealed: null, connected: false };
+    }
+}
+async function loadLeadCounts(env, clientId, win) {
+    try {
+        const res = await env.DB.prepare("SELECT meta_campaign_name AS name, COUNT(*) AS n FROM gm_leads WHERE client_id = ? AND meta_campaign_name IS NOT NULL AND meta_campaign_name <> '' AND created_at >= ? AND (? IS NULL OR created_at < ?) GROUP BY meta_campaign_name").bind(clientId, win.since, win.until, win.until).all();
         return { ok: true, rows: (res && res.results) || [] };
     } catch (e) { return { ok: false, why: String((e && e.message) || e).replace(/[A-Za-z0-9_-]{30,}/g, "[removed]").slice(0, 120) }; }
 }
@@ -128,22 +148,33 @@ export async function adsReadForClient(env, deps, clientId, range, opts) {
 
     const conn = await loadConnection(env, clientId);
     if (!conn.ok) { console.log("social ads read: the connection could not be read (" + conn.why + ")"); return done("not_available", { notes: ["connection_read_failed"], why: conn.why }); }
-    if (!conn.row || !conn.row.token_sealed) { return done("not_connected"); }
-    if (conn.row.needs_reconnect) { return done("needs_reconnect"); }
+    // Two possible logins, in this order: the Lead Sync login (when it holds ads_read, or when that is not known yet), then the Social Connect
+    // ads login (the Ads tick box). Whichever is used is named on the answer. A customer is never sent to reconnect a login that cannot carry ads_read:
+    // the answer says WHICH connection is needed (fix) and it is always the one the Ads tick box lives on.
+    const row = conn.row;
+    let granted = null;
+    if (row && row.granted_scopes) { try { const a = JSON.parse(row.granted_scopes); if (Array.isArray(a)) { granted = a; } } catch (e) { granted = null; } }
+    const lsHas = !!(row && row.token_sealed);
+    const lsUsable = lsHas && !row.needs_reconnect && !(granted && !granted.includes("ads_read"));
+    const social = lsUsable ? { listed: isSocialClientBusiness(clientId), sealed: null, connected: false } : await loadSocialAds(env, clientId);
+    const fix = social.listed ? "social_connect" : "none";
+    let source = "lead_sync", sealed = row && row.token_sealed;
+    if (!lsUsable) {
+        if (social.sealed) { source = "social_connect"; sealed = social.sealed; }
+        else if (!lsHas && !social.connected) { return done("not_connected"); }
+        else if (lsHas && row.needs_reconnect) { return done("needs_reconnect", { fix: "lead_sync" }); }
+        else { return done("missing_scope", { scope_known: true, fix }); }
+    }
     // The cache holds only an answer read with THIS stored login: a disconnect, a reconnect or a flag ends it at once.
     const hit = CACHE.get(key);
-    if (hit && hit.sealed === conn.row.token_sealed && ms - hit.at < CACHE_MS && ms >= hit.at && !o.fresh) { return Object.assign({}, hit.value, { cached: true }); }
-    // The granted permission names are known (stored at connect): without ads_read Meta is not called at all.
-    let granted = null;
-    if (conn.row.granted_scopes) { try { const a = JSON.parse(conn.row.granted_scopes); if (Array.isArray(a)) { granted = a; } } catch (e) { granted = null; } }
-    if (granted && !granted.includes("ads_read")) { return done("missing_scope", { scope_known: true }); }
+    if (hit && hit.sealed === source + ":" + sealed && ms - hit.at < CACHE_MS && ms >= hit.at && !o.fresh) { return Object.assign({}, hit.value, { cached: true }); }
     let token = null;
-    try { token = await deps.open(env, conn.row.token_sealed); } catch (e) { token = null; }
-    if (!token) { return done("needs_reconnect", { notes: ["token_could_not_be_opened"] }); }
+    try { token = await deps.open(env, sealed); } catch (e) { token = null; }
+    if (!token) { return done("needs_reconnect", { notes: ["token_could_not_be_opened"], fix: source === "social_connect" ? "social_connect" : "lead_sync", source }); }
 
-    const g = { fetch: deps.fetch, timeoutMs: deps.timeoutMs };
+    const g = { fetch: deps.fetch, timeoutMs: deps.timeoutMs, appSecret: source === "social_connect" && typeof deps.socialAppSecret === "function" ? deps.socialAppSecret(env) : undefined };
     const ledger = base.ledger;
-    const fail = (r, extra) => done(stateOfFailure(r), Object.assign({ meta_message: r && r.message ? String(r.message).slice(0, 160) : "", meta_code: r && r.code !== undefined ? r.code : null }, extra || {}));
+    const fail = (r, extra) => done(stateOfFailure(r), Object.assign({ source, fix, meta_message: r && r.message ? String(r.message).slice(0, 160) : "", meta_code: r && r.code !== undefined ? r.code : null }, extra || {}));
 
     const acc = await metaGraph(g, token, "GET", "/me/adaccounts", { fields: ADACCOUNT_FIELDS, limit: 25 });
     const list = acc.ok && Array.isArray(acc.data.data) ? acc.data.data : null;
@@ -183,8 +214,8 @@ export async function adsReadForClient(env, deps, clientId, range, opts) {
     if (!sawAny || totalSpend === 0) { return done("no_spend", { account, accounts_found: list.length }); }
 
     // Leads Apex holds, matched by campaign name.
-    const cutoff = leadCutoff(range, ms);
-    const lead = await loadLeadCounts(env, clientId, cutoff);
+    const win = leadWindow(range, ms);
+    const lead = await loadLeadCounts(env, clientId, win);
     let joined;
     if (lead.ok) { joined = joinLeads(campaigns, lead.rows); }
     else {
@@ -198,8 +229,8 @@ export async function adsReadForClient(env, deps, clientId, range, opts) {
     const totals = single ? { currency: account.currency, spend_cents: totalSpend, spend_text: formatMoney(totalSpend, account.currency), impressions: joined.rows.reduce((s, r) => s + r.impressions, 0), clicks: joined.rows.reduce((s, r) => s + r.clicks, 0), leads: leadsTotal, cpl_cents: leadsTotal === null ? null : costPerLead(totalSpend, leadsTotal), cpl_text: "" } : null;
     if (totals && totals.cpl_cents !== null) { totals.cpl_text = formatMoney(totals.cpl_cents, account.currency); }
     if (!single) { base.notes.push("several_currencies_no_total"); }
-    const out = done("ok", { account, accounts_found: list.length, rows: joined.rows, totals, unmatched_leads: joined.unmatched_leads, matched_by: "name", leads_since: cutoff });
+    const out = done("ok", { account, accounts_found: list.length, rows: joined.rows, totals, unmatched_leads: joined.unmatched_leads, matched_by: "name", source, leads_from: win.from_day, leads_to: win.to_day });
     if (CACHE.size >= MAX_CACHE) { CACHE.delete(CACHE.keys().next().value); }
-    CACHE.set(key, { at: ms, sealed: conn.row.token_sealed, value: out });
+    CACHE.set(key, { at: ms, sealed: source + ":" + sealed, value: out });
     return out;
 }

@@ -1245,8 +1245,11 @@ function gmMetaAdsWords(d) {
     case "no_spend": return gmT("Nenhum gasto com anúncios neste período para " + name + ". Os números aparecem aqui quando os seus anúncios rodarem.", "No ad spend in this date range for " + name + ". Numbers appear here once your ads run.");
     case "no_account": return gmT("Nenhuma conta de anúncios encontrada neste login do Facebook. Crie uma no Gerenciador de Anúncios do Facebook e reconecte.", "No ad account found for this Facebook login. Create one in Facebook Ads Manager, then reconnect.");
     case "not_connected": return gmT("Conecte o Facebook acima para ver os seus números de anúncios.", "Connect Facebook above to see your ad numbers.");
-    case "missing_scope": return gmT("Reconecte para permitir a leitura dos seus números de anúncios.", "Reconnect to allow reading your ad numbers.");
-    case "needs_reconnect": return gmT("O Facebook pede que você conecte de novo.", "Facebook asks you to connect again.");
+    case "missing_scope":
+      // Which connection is needed is named by the Worker (fix). The Ads tick box lives on the Social connection, so that is the one named.
+      if (d.fix === "social_connect") { return gmT("Para ver os números de anúncios, abra Social e conecte o Facebook com Anúncios marcado. Reconectar o Facebook dos leads aqui não adiciona essa permissão.", "To see your ad numbers, open Social and connect Facebook with Ads ticked. Reconnecting the lead ads Facebook here does not add that permission."); }
+      return gmT("Os números de anúncios ainda não estão disponíveis para o Facebook dos leads desta conta. Não há nada para reconectar aqui.", "Ad numbers are not available yet for this account's lead ads Facebook connection. There is nothing to reconnect here.");
+    case "needs_reconnect": return d.fix === "social_connect" ? gmT("O Facebook pede que você conecte de novo em Social, com Anúncios marcado.", "Facebook asks you to connect again in Social, with Ads ticked.") : gmT("O Facebook pede que você conecte de novo. Use Reconectar neste cartão.", "Facebook asks you to connect again. Use Reconnect on this card.");
     case "tier_limited": return gmT("O Facebook ainda não liberou os números de anúncios do Apex em nível completo. Nada está errado com a sua conta. Tente de novo mais tarde." + said, "Facebook has not opened ad numbers for Apex at full level yet. Nothing is wrong with your account. Try again later." + saidEn);
     case "rate_limited": return gmT("O Facebook pediu para esperar um pouco. Tente de novo em alguns minutos.", "Facebook asked Apex to wait a little. Try again in a few minutes.");
     case "unavailable": return gmT("Não foi possível falar com o Facebook agora. Nenhum número é mostrado para não parecer zero. Tente de novo.", "Apex could not get an answer from Facebook now. No numbers are shown, so nothing looks like zero. Try again.");
@@ -1310,10 +1313,17 @@ function gmMetaAdsDraw() {
     var whenText = formatDateTimeUTC(new Date(d.as_of_ms).toISOString());
     box.appendChild(gmMetaAdsEl("p", "muted", gmT("Da sua conta de anúncios do Facebook " + (d.account ? d.account.name : "") + ", atualizado em " + whenText + (d.cached ? " (guardado por até 15 minutos)" : ""), "From your Facebook ad account " + (d.account ? d.account.name : "") + ", last updated " + whenText + (d.cached ? " (kept for up to 15 minutes)" : ""))));
     box.appendChild(gmMetaAdsEl("p", "muted", gmT("Custo por lead = gasto dividido pelos leads que o Apex recebeu dessa campanha. Os leads são ligados às campanhas pelo nome da campanha.", "Cost per lead = spend divided by the leads Apex received from that campaign. Leads are matched to campaigns by the campaign name.")));
+    if (d.leads_from && d.leads_to) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("Leads contados nos mesmos dias do gasto: de " + formatDate(d.leads_from) + " a " + formatDate(d.leads_to) + " (dias em UTC).", "Leads are counted for the same days as the spend: " + formatDate(d.leads_from) + " to " + formatDate(d.leads_to) + " (days in UTC)."))); }
+    if (d.source === "social_connect") { box.appendChild(gmMetaAdsEl("p", "muted", gmT("Lido com o login do Facebook da conexão Social (Anúncios marcado).", "Read with the Facebook login of the Social connection (Ads ticked)."))); }
     if (d.unmatched_leads) { box.appendChild(gmMetaAdsEl("p", "muted", gmT(d.unmatched_leads + " lead(s) dos seus anúncios não combinam com nenhuma campanha com gasto neste período.", d.unmatched_leads + " lead(s) from your ads do not match any campaign with spend in this range."))); }
     if ((d.notes || []).indexOf("leads_not_counted") !== -1) { box.appendChild(gmMetaAdsEl("p", "gm-warn", gmT("Os leads não puderam ser contados agora, então o custo por lead não é mostrado. Motivo: ", "The leads could not be counted now, so cost per lead is not shown. Reason: ") + (d.leads_why || ""))); }
     if ((d.notes || []).indexOf("more_campaigns_not_read") !== -1) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("Existem mais campanhas do que as mostradas. As primeiras 100 foram lidas.", "There are more campaigns than shown. The first 100 were read."))); }
     if ((d.notes || []).indexOf("several_currencies_no_total") !== -1) { box.appendChild(gmMetaAdsEl("p", "muted", gmT("As contas usam moedas diferentes, então não há linha de total. Nada foi convertido.", "The accounts use different currencies, so there is no total row. Nothing was converted."))); }
+  }
+  if (d.state === "missing_scope" && d.fix === "social_connect" && typeof switchTab === "function") {
+    var go = gmMetaAdsEl("button", "gm-btn-secondary", gmT("Abrir Social", "Open Social")); go.type = "button"; go.id = "openSocial";
+    go.addEventListener("click", function() { switchTab("socialstats"); });
+    box.appendChild(go);
   }
   if (d.details_en) { box.appendChild(gmMetaAdsEl("p", "muted gm-ads-details", gmT("Detalhes: ", "Details: ") + gmT(d.details_pt, d.details_en))); }
 }

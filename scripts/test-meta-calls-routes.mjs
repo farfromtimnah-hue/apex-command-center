@@ -640,6 +640,69 @@ const convAt = (hours, extra) => [Object.assign({ id: "t_7", participants: { dat
     const rf = await f.run({ targets: TARGETS, pace_ms: 0 });
     t("debug_token failing: the refusal names the call, HTTP status, Meta code and item count, so the app is unknown and nothing is counted", [rf.status, /GET \/debug_token -> HTTP 400, Meta code 190, 0 items/.test(rf.json.error), counted(f)], [502, true, 0]);
 }
+// ============ 4g. token_mode "user": every READ uses the Lead Sync user token; the ledger keeps the two kinds apart ==================================
+{
+    const w = world();
+    const readPerms = PLAN.filter((p) => p.reads.length).map((p) => p.permission);
+    const results = [];
+    for (const perm of readPerms) { results.push(await w.run({ targets: TARGETS, token_mode: "user", only: [perm], limit: 3, pace_ms: 0 })); }
+    const reads = w.meta.calls.filter((c) => c.method === "GET" && !["/me", "/app", "/debug_token", "/me/permissions"].includes(c.path));
+    t("token_mode user: every read of every read permission was made with the USER token, none with the Page token", [reads.length > 20, reads.every((c) => c.auth === "Bearer " + USER_TOKEN), results.every((r) => r.status === 200 && r.json.problems.length === 0)], [true, true, true]);
+    const seenEdge = (re) => reads.some((c) => re.test(c.path));
+    t("and that covers each listed edge: published_posts, the Page itself, subscribed_apps, comments, conversations, insights, and the Instagram media, stories, tags and insights",
+        [/published_posts$/, new RegExp("^/" + CLIENT_PAGE + "$"), /subscribed_apps$/, /_101\/comments$/, /conversations$/, new RegExp("^/" + CLIENT_PAGE + "/insights$"), new RegExp("^/" + CLIENT_IG + "/media$"), new RegExp("^/" + CLIENT_IG + "/stories$"), new RegExp("^/" + CLIENT_IG + "/tags$"), new RegExp("^/" + CLIENT_IG + "/insights$")].map(seenEdge), Array(10).fill(true));
+    t("nothing was written", posted(w).length, 0);
+    const led = (await w.send("ledger", STAFF)).json;
+    const row = led.summary.find((x) => x.permission === "pages_read_engagement");
+    t("the ledger keeps the kinds apart: 3 reads with the user token, 0 with the Page token, shown per permission (reads_user_token, reads_page_token)", [row.reads_user_token, row.reads_page_token, row.done_reads, led.token_mode], [3, 0, 3, "user"]);
+    t("every counted call in the ledger says which token kind made it", w.ledgerObj().events.filter((e) => e.type === "call" && e.counted).every((e) => e.tokenKind === "user"), true);
+    t("the text ledger says the read mode is the USER token", /Read mode: USER token\. Only reads made with the Lead Sync user token count here/.test((await w.send("ledger", STAFF, undefined, { query: "format=text" })).text), true);
+}
+{   // page token reads already in the ledger stay in the history, not in the user mode totals
+    const w = world();
+    const stats = {}; for (const p of PLAN) { stats[p.permission] = { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }; }
+    Object.assign(stats.pages_read_engagement, { made: 60, rOk: 60, rMade: 60 });
+    w.r2.map.set(LEDGER_KEY, JSON.stringify({ v: 1, business: CLIENT, created_at_ms: T0, updated_at_ms: T0, lock: null, stats, events: [], failures: [], runs: [] }));
+    const r = await w.run({ targets: TARGETS, token_mode: "user", only: ["pages_read_engagement"], limit: 2, pace_ms: 0 });
+    const row = r.json.summary.find((x) => x.permission === "pages_read_engagement");
+    t("an old ledger with 60 Page token reads: in user mode they do not count (2 of 60 done), they are shown as reads_page_token 60, not done", [row.done_reads, row.reads_page_token, row.reads_user_token, row.done], [2, 60, 2, false]);
+    const before = w.meta.calls.length;
+    const d = await w.run({ targets: TARGETS, only: ["pages_read_engagement"], pace_ms: 0 });
+    t("a default mode run counts them as before (done, no counted call)", [d.json.summary.find((x) => x.permission === "pages_read_engagement").done, d.json.run.counted_calls, d.json.token_mode], [true, 0, "default"]);
+}
+{   // a step Meta refuses for the user token: says which step, path, HTTP status, Meta code and item count
+    const w = world(); w.meta.fail = /^GET \/[0-9]+\/subscribed_apps$/;
+    const r = await w.run({ targets: TARGETS, token_mode: "user", only: ["pages_read_engagement"], limit: 5, pace_ms: 0 });
+    t("refused step: the answer names the step, the path, HTTP 400, Meta code 10 and 0 items, and says it was the USER token", /token_mode user: step "page\/subscribed_apps" GET \/\d+\/subscribed_apps -> HTTP 400, Meta code 10, 0 items returned with the USER token/.test(problemsOf(r)), true);
+    t("the failure is in the ledger with the user token kind, and the run stopped there (no piling up)", [w.ledgerObj().failures.filter((f) => f.tokenKind === "user" && f.errorCode === 10).length, r.json.calls_this_run.length], [1, 3]);
+}
+{   // options and walls
+    const w = world();
+    const bad = await w.run({ token_mode: "bogus" });
+    t("a token_mode that is not user or page is refused with 400", [bad.status, bad.json.step], [400, "check the options"]);
+    const n = world({ noLeadRow: true });
+    const nr = await n.run({ targets: TARGETS, token_mode: "user" });
+    t("token_mode user without a Lead Sync user token: 409, says why, no Meta call", [nr.status, nr.json.step, /needs the Lead Sync user token/.test(nr.json.error), n.ops.fetch], [409, "token_mode user", true, 0]);
+    const d = world();
+    await d.run({ targets: TARGETS, only: ["pages_read_engagement"], limit: 2, pace_ms: 0 });
+    const p = world();
+    await p.run({ targets: TARGETS, token_mode: "page", only: ["pages_read_engagement"], limit: 2, pace_ms: 0 });
+    t("the default and token_mode page still read with the Page token, exactly as before", [d.meta.calls.filter((c) => /published_posts$/.test(c.path)).every((c) => c.auth === "Bearer " + CLIENT_TOKEN), p.meta.calls.filter((c) => /published_posts$/.test(c.path)).every((c) => c.auth === "Bearer " + CLIENT_TOKEN), d.ledgerObj().token_mode, p.ledgerObj().token_mode], [true, true, "default", "default"]);
+}
+{   // the scope gate follows the token that is used; writes keep the Page token and stay off unless asked
+    const w = world(); w.meta.scopeUser = ALL14.filter((n) => n !== "read_insights");
+    const r = await w.run({ targets: TARGETS, token_mode: "user", only: ["read_insights"], limit: 2, pace_ms: 0 });
+    t("user mode: the USER token lacks read_insights, so it is refused and named as the user token (13 scopes), no call", [/read_insights NOT counted: the user token was granted 13 scopes/.test(problemsOf(r)), w.meta.calls.some((c) => /insights$/.test(c.path))], [true, false]);
+    const d = world(); d.meta.scopeUser = ALL14.filter((n) => n !== "read_insights");
+    await d.run({ targets: TARGETS, only: ["read_insights"], limit: 2, pace_ms: 0 });
+    t("default mode: the same user scopes do not matter (the Page token holds it), reads happen", d.meta.calls.some((c) => /insights$/.test(c.path)), true);
+    const x = world();
+    await x.run({ targets: TARGETS, token_mode: "user", only: ["pages_manage_posts"], writes: true, pace_ms: 0 });
+    t("a write in user mode still uses the Page token", [posted(x).length > 0, posted(x).every((c) => c.auth === "Bearer " + CLIENT_TOKEN)], [true, true]);
+    const f = world();
+    await f.run({ targets: without("testPostId"), token_mode: "user", only: ["pages_read_user_content"], limit: 2, pace_ms: 0 });
+    t("an id found by the runner in user mode is found with the user token too", [getsTo(f, /published_posts$/).length > 0, getsTo(f, /published_posts$/).every((c) => c.auth === "Bearer " + USER_TOKEN)], [true, true]);
+}
 // ============ 5. static checks ============================================================================================================================
 {
     const src = readFileSync(new URL("../worker/social-meta-calls-routes.mjs", import.meta.url), "utf8");

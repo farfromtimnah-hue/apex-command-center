@@ -409,8 +409,11 @@ const NEW = ["page_id", "token_kind", "last_error_code", "webhook_subscribed", "
 {
   const src = readFileSync(here("worker/social-meta.mjs"), "utf8");
   t("module has no import from index.js", /from\s+["'][^"']*index\.js["']/.test(src), false);
-  t("module writes nothing to D1", /\.run\(|\.batch\(|INSERT |UPDATE |DELETE /.test(src), false);
-  t("module never reads TOKEN_ENC_KEY or META_APP_SECRET", /TOKEN_ENC_KEY|META_APP_SECRET/.test(src.replace(/SOCIAL_META_APP_SECRET/g, "")), false);
+  // Code only: a comment may say "DELETE" (the Graph API call) and the client Connect's own secret setting is named
+  // SOCIAL_CLIENT_META_APP_SECRET (added 2027-01-01, commit 16bde4bb). Neither is a D1 write or a read of the admin secrets.
+  const code = src.replace(/(^|\s)\/\/.*$/gm, "$1");
+  t("module writes nothing to D1", /\.run\(|\.batch\(|INSERT |UPDATE |DELETE /.test(code), false);
+  t("module never reads TOKEN_ENC_KEY or META_APP_SECRET", /TOKEN_ENC_KEY|META_APP_SECRET/.test(code.replace(/SOCIAL_META_APP_SECRET|SOCIAL_CLIENT_META_APP_SECRET/g, "")), false);
   t("module holds nothing about scheduling or inbox logic", /schedul|conversation|thread/i.test(src.replace(/\/\/.*$/gm, "")), false);
 }
 

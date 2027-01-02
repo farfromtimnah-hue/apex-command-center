@@ -62,6 +62,9 @@ for (const f of ["worker/social-posts-routes.mjs", "worker/social-media.mjs", "w
         // The one public lookup: a signed media link has no signed in user, so the file row is found by id
         // and the business comes FROM that row; the signature is bound to that business (see test-social-media.mjs).
         if (sql === '"SELECT * FROM social_media WHERE id = ?"') { continue; }
+        // The two "is this column there yet" probes (worker/social-posts-routes.mjs): they select one column with LIMIT 1 and
+        // read no business data, so there is no business to name. Exactly these two strings, nothing looser.
+        if (sql === '"SELECT filename FROM social_media LIMIT 1"' || sql === '"SELECT cover_ms FROM sched_item LIMIT 1"') { continue; }
         if (/(FROM|UPDATE|INTO|JOIN)\s+(sched_item|sched_group|sched_log|social_media|sched_account)/i.test(sql) && !/business_id/.test(sql)) { bare.push(f + ": " + sql.slice(0, 90)); }
     }
 }
@@ -96,7 +99,9 @@ const idx = read("worker/index.js");
 t("index.js imports the new modules", /from "\.\/social-posts-routes\.mjs"/.test(idx) && /from "\.\/social-publish-tick\.mjs"/.test(idx), true);
 t("index.js has the tick call behind its own catch", /socialPublishTick\(env, tickAt\.getTime\(\), socialPublishDeps\(\)\)\.catch/.test(idx), true);
 t("index.js has the public media route", /\/api\/social\/media\//.test(idx), true);
-t("wrangler.toml has the switch off and the limiter", [/SOCIAL_PUBLISH_ENABLED\s*=\s*"0"/.test(read("wrangler.toml")), /name\s*=\s*"SOCIAL_LIMITER"/.test(read("wrangler.toml"))], [true, true]);
+// The publish switch was "0" when this wall was built; Nicole turned posting on on 2026-12-30 (wrangler.toml now says "1", see
+// bugs/apex-test-social-wall-fails-on-clean-main-and-slow-tests-time-out-when-the-mac-is-busy-2026-12-30.md). The test states the real setting.
+t("wrangler.toml has the publish switch on (since 2026-12-30) and the limiter", [/SOCIAL_PUBLISH_ENABLED\s*=\s*"1"/.test(read("wrangler.toml")), /name\s*=\s*"SOCIAL_LIMITER"/.test(read("wrangler.toml"))], [true, true]);
 t("no secret value is written in wrangler.toml for the scheduler", /SOCIAL_META_PUBLISH_TOKEN\s*=/.test(read("wrangler.toml")), false);
 t("no token or link secret reached any log line", secretsScan(logged), []);
 finish();

@@ -1035,7 +1035,7 @@ ok(idxW.helpBuildIndex(EMPTY).text === "" && Object.keys(idxW.helpBuildIndex(EMP
     // sources
     const sugSrc = workerSrc.slice(workerSrc.indexOf("async function handlePostHelpSuggest("), workerSrc.indexOf("async function handlePostHelpSuggest(") + 9000);
     ok(/path === "\/api\/help\/suggest" && method === "POST"\)\s*\{\s*return handlePostHelpSuggest\(request, env\)/.test(workerSrc.replace(/\s+/g, " ").replace(/\{ return/g, "{ return")) || /handlePostHelpSuggest\(request, env\)/.test(workerSrc), "(d) suggest: the route is registered in the dispatcher");
-    ok(/path === "\/api\/help\/suggest"/.test(workerSrc.slice(workerSrc.indexOf("function clientRequestAllowed("), workerSrc.indexOf("function clientRequestAllowed(") + 6000)), "(d) suggest: portal client users are allowed through clientRequestAllowed");
+    ok(/path === "\/api\/help\/suggest"/.test(workerSrc.slice(workerSrc.indexOf("function clientRequestAllowed("), workerSrc.indexOf("\n}\n", workerSrc.indexOf("function clientRequestAllowed(")))), "(d) suggest: portal client users are allowed through clientRequestAllowed");
     ok(/path === "\/api\/help\/suggest"/.test(workerSrc.slice(workerSrc.indexOf("function sellerRequestAllowed("), workerSrc.indexOf("function sellerRequestAllowed(") + 2500)), "(d) suggest: salespeople are allowed through sellerRequestAllowed");
     ok(sugSrc.indexOf("authenticate(request, env)") !== -1 && !/body\.(email|role|user|reporter|name|id)\b/.test(sugSrc), "(d) suggest: identity comes from authenticate and the body never carries email, role, user, reporter, name or id");
     ok(!/sendTelegram|pushToUsers|notifyNicole|telegram/i.test(sugSrc), "(d) suggest: no Telegram and no push alert");
@@ -1044,7 +1044,7 @@ ok(idxW.helpBuildIndex(EMPTY).text === "" && Object.keys(idxW.helpBuildIndex(EMP
 
   // ------------------------------------------------------------ (g2) gates in the Worker source
   ok(/path === "\/api\/help\/ask" && method === "POST"/.test(workerSrc.replace(/\s+/g, " ")), "(g) the route is registered for POST /api/help/ask");
-  const crSrc = workerSrc.slice(workerSrc.indexOf("function clientRequestAllowed("), workerSrc.indexOf("function clientRequestAllowed(") + 6000);
+  const crSrc = workerSrc.slice(workerSrc.indexOf("function clientRequestAllowed("), workerSrc.indexOf("\n}\n", workerSrc.indexOf("function clientRequestAllowed(")));
   ok(crSrc.indexOf("/api/help/ask") !== -1, "(g) portal client users are allowed through clientRequestAllowed");
   const srSrc = workerSrc.slice(workerSrc.indexOf("function sellerRequestAllowed("), workerSrc.indexOf("function sellerRequestAllowed(") + 2500);
   ok(srSrc.indexOf("/api/help/ask") !== -1, "(g) salespeople are allowed through sellerRequestAllowed");

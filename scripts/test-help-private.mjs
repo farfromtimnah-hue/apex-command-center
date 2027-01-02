@@ -98,7 +98,7 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
 
 // ================================================================ A. every role against every guide
 {
-  const counts = { owner: 88, partner: 83, staff_finance: 65, staff: 56, seller: 40, lead: 14, alice: 151, rafa: 151, developer: 151, none: 2 };
+  const counts = { owner: 92, partner: 87, staff_finance: 69, staff: 60, seller: 44, lead: 14, alice: 166, rafa: 166, developer: 166, none: 2 };
   TOKENS.forEach((r) => {
     const got = idsFor(r);
     const core2 = allIds.filter((id) => core.guideVisibleTo(REAL.guides.find((g) => g.id === id), REAL.groups, r));
@@ -139,9 +139,9 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
 // ================================================================ C. filterGuides and the guide list route
 {
   const f = W.helpFilterGuides(REAL, "seller", "admin");
-  ok(f.guides.length === 40 && !("groups" in f) && f.guides.every((g) => !("who" in g)), "filterGuides for a seller: 40 guides, no groups, no who lists");
+  ok(f.guides.length === 44 && !("groups" in f) && f.guides.every((g) => !("who" in g)), "filterGuides for a seller: 44 guides, no groups, no who lists");
   ok(Object.keys(f.pages).every((k) => f.pages[k].guides.every((id) => f.guides.some((g) => g.id === id))), "the screen overviews list only visible guides");
-  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 92 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 59, "staff pick a side: 92 client guides or 59 admin guides");
+  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 101 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 65, "staff pick a side: 101 client guides (96 plus the 5 Social ones staff always see) or 65 admin guides");
   ok(JSON.stringify(W.helpFilterGuides(REAL, "staff", "x").guides.map((g) => g.id)) === JSON.stringify(core.filterGuides(REAL, "staff", "x").guides.map((g) => g.id)), "parity: filterGuides agrees between the Worker and HelpCore");
 }
 
@@ -167,7 +167,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   const o = await payload("owner", "?lang=pt");
   ok(o.res.headers.get("Cache-Control") === "private, no-store", "guide list: Cache-Control is private, no-store");
   ok(!o.res.headers.get("Set-Cookie"), "guide list: no Set-Cookie");
-  ok(o.json.guides.length === 88 && o.json.audience === "client" && o.json.lang === "pt", "an owner gets 88 client guides in Portuguese");
+  ok(o.json.guides.length === 92 && o.json.audience === "client" && o.json.lang === "pt", "an owner gets 92 client guides in Portuguese");
   const text = JSON.stringify(o.json);
   ok(!/"who"|"groups"/.test(text), "the answer carries no who list and no groups object");
   ok(!/apex\.resonateai\.online\/help\//.test(text) && !/"help\/img\//.test(text), "no public static address of any picture or video is in the answer");
@@ -186,7 +186,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   // a seller
   const s = await payload("seller", "?lang=pt&role=developer&audience=admin&login_role=owner&who=owner", { "X-Role": "developer", "X-Login-Role": "owner" });
   const sIds = s.json.guides.map((g) => g.id);
-  ok(s.json.audience === "client" && sIds.length === 40 && sIds.join() === idsFor("seller").join(), "a seller who sends role=developer, audience=admin and other fields still gets the 40 seller guides");
+  ok(s.json.audience === "client" && sIds.length === 44 && sIds.join() === idsFor("seller").join(), "a seller who sends role=developer, audience=admin and other fields still gets the 44 seller guides");
   const sText = JSON.stringify(s.json);
   ok(!/guides\/(card-payments-setup|finances|analytics|daily-log)\//.test(sText), "a seller's answer holds no picture link of an owner only guide");
   const ownerOnly = allIds.filter((id) => !sIds.includes(id));
@@ -197,7 +197,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   // staff
   const a = await payload("alice", "?lang=pt&audience=admin");
   const c = await payload("rafa", "?lang=pt&audience=client");
-  ok(a.json.audience === "admin" && a.json.guides.length === 59 && c.json.audience === "client" && c.json.guides.length === 92, "staff may ask for either side");
+  ok(a.json.audience === "admin" && a.json.guides.length === 65 && c.json.audience === "client" && c.json.guides.length === 101, "staff may ask for either side");
   const d = await payload("developer", "?lang=pt");
   ok(d.json.audience === "admin", "staff with no audience field start on the admin side");
   const sf = await payload("staff", "?lang=pt&audience=admin");
@@ -363,8 +363,11 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
 // ================================================================ E. routes and allowlists in the source
 {
   const flat = workerSrc.replace(/\s+/g, " ");
-  const cr = workerSrc.slice(workerSrc.indexOf("function clientRequestAllowed("), workerSrc.indexOf("function clientRequestAllowed(") + 8000);
-  const sr = workerSrc.slice(workerSrc.indexOf("function sellerRequestAllowed("), workerSrc.indexOf("function sellerRequestAllowed(") + 3000);
+  // The whole function, from its first line to its closing brace at the start of a line (a fixed length stopped reaching the
+  // help routes once the function grew to about 35000 characters).
+  const whole = (name) => { const at = workerSrc.indexOf("function " + name + "("); return at === -1 ? "" : workerSrc.slice(at, workerSrc.indexOf("\n}\n", at)); };
+  const cr = whole("clientRequestAllowed");
+  const sr = whole("sellerRequestAllowed");
   for (const [name, src] of [["clientRequestAllowed", cr], ["sellerRequestAllowed", sr]]) {
     ok(src.indexOf('"/api/help/guides"') !== -1 && src.indexOf('"/api/help/public"') !== -1 && src.indexOf('"/api/help/file/"') !== -1, name + " lists the guide list, the public list and the file route");
   }
@@ -403,7 +406,7 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
     ok(Object.keys(idx.ids).length === idsFor(role).filter((id) => REAL.guides.find((g) => g.id === id).audience !== "admin").length, "the Ask index for " + role + " holds exactly the guides that " + role + " can see");
   }
   ok(W.helpIndexFor(null, "client").text.split("\n").length === 2, "the Ask index for a signed out viewer holds only the two public guides");
-  ok(W.helpIndexFor("alice", "admin").text === W.helpIndexFor("developer", "admin").text && Object.keys(W.helpIndexFor("rafa", "admin").ids).length === 59, "the admin index is the same for the three admins and holds all 59 admin guides");
+  ok(W.helpIndexFor("alice", "admin").text === W.helpIndexFor("developer", "admin").text && Object.keys(W.helpIndexFor("rafa", "admin").ids).length === 65, "the admin index is the same for the three admins and holds all 65 admin guides");
   ok(W.helpIndexFor("seller", "client") === W.helpIndexFor("seller", "client") && W.helpIndexFor("seller", "client") !== W.helpIndexFor("owner", "client"), "the index is cached per role and is not shared between roles");
 
   // the real handler: a seller, with a model that tries to name hidden guides

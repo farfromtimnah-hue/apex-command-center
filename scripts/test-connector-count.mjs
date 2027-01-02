@@ -398,7 +398,8 @@ const tok2 = await credential({ businessId: "biz_2", connectionId: "aic_2" });
   const run = spawnSync(process.execPath, [budgetTest], { encoding: "utf8" });
   ok(run.status === 0 && /36 passed, 0 failed/.test(run.stdout), "scripts/test-claude-budget.mjs passes", run.stdout.slice(-200));
   // The file as it was before the connector build. A later, deliberate change of that test updates this value.
-  ok(createHash("sha256").update(readFileSync(budgetTest)).digest("hex") === "ca2479eb69760c434fa62853c6e18b1c70d82d19677cf6f332a9ade5e2c483e3", "scripts/test-claude-budget.mjs is unchanged by the connector build");
+  // Updated 2027-01-01 for commit 62b7909d, which added one stub line (helpViewerFeatures: () => []) because the help code gained that call; no check was removed or changed.
+  ok(createHash("sha256").update(readFileSync(budgetTest)).digest("hex") === "17e517686bec2f0c68ff63e8487b1829f366205440782e10b3b84023200755f2", "scripts/test-claude-budget.mjs is unchanged by the connector build");
 }
 
 T.done();

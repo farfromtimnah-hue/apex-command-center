@@ -8,6 +8,7 @@ import { socialYoutubeStart, socialYoutubeCallback } from "../worker/social-stat
 import { YT_SCOPES, YT_POSTING_SCOPES } from "../worker/social-youtube.mjs";
 import { youtubeCanUpload, YT_UPLOAD_SCOPE } from "../worker/social-youtube-scopes.mjs";
 import { classifyYoutube } from "../worker/social-youtube-publish.mjs";
+import { approvalHash, reasonOf } from "../worker/social-publish.mjs";
 import { t, finish, makeEnv, call, upload, mp4Bytes, jpegBytes, rows, one, localOf, enable, read, T0, MIN, HOUR, TOKENS, logged, secretsScan } from "./social-scheduler-test-kit.mjs";
 
 const SLOT = T0 + 2 * HOUR;
@@ -66,7 +67,7 @@ function envYt(opt) {
 async function scheduledVideo(env, o) {
     const x = o || {};
     const vid = x.media || (await upload(env, mp4Bytes(x.bytes || 9000))).id;
-    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(x.slot || SLOT), items: [], youtube: [{ language: x.lang || "en", title: x.title === undefined ? "How to quote a job" : x.title, description: x.description === undefined ? "Quote it right." : x.description, media_ids: [vid], privacy: x.privacy, synthetic: x.synthetic }] } });
+    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(x.slot || SLOT), items: [], youtube: [{ made_for_kids: false, language: x.lang || "en", title: x.title === undefined ? "How to quote a job" : x.title, description: x.description === undefined ? "Quote it right." : x.description, media_ids: [vid], privacy: x.privacy, synthetic: x.synthetic }] } });
     if (created.status !== 200) { return { error: created }; }
     const id = created.json.youtube[0].id;
     if (x.draftOnly) { return { id, vid }; }
@@ -369,7 +370,7 @@ t("6d the answers are told apart", [classifyYoutube(401, null).kind, classifyYou
 }
 {
     const env = envYt(), vid = (await upload(env, mp4Bytes(9000))).id;
-    const c = await call(env, "create", { body: { title: "x", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "Title one", description: "d", media_ids: [vid], privacy: "unlisted" }] } });
+    const c = await call(env, "create", { body: { title: "x", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: "en", title: "Title one", description: "d", media_ids: [vid], privacy: "unlisted" }] } });
     const id = c.json.youtube[0].id;
     await enable(env, "apex-youtube-en");
     await call(env, "schedule", { body: { item_id: id } });
@@ -392,6 +393,87 @@ t("6d the answers are told apart", [classifyYoutube(401, null).kind, classifyYou
     const bad = await call(r.env, "mark-posted", { body: { item_id: r.id, post_url: "https://evil.example/watch?v=abc" } });
     const ok = await call(r.env, "mark-posted", { body: { item_id: r.id, post_url: "https://www.youtube.com/watch?v=abcdefghijk" } });
     t("17b after a lost answer a person who found the video can mark it posted with its YouTube address; another site's address is refused", [bad.status, ok.status, st(r.env, r.id).status, st(r.env, r.id).post_url], [400, 200, "published", "https://www.youtube.com/watch?v=abcdefghijk"]);
+}
+
+// ---- 17c. made for kids (2027-01-02): a required Yes or No per video, no default, never a guess --------------------------------------
+{
+    const mk = async (kids, extra) => { const env = envYt(); await enable(env, "apex-youtube-en"); const g = google(); const vid = (await upload(env, mp4Bytes(9000))).id;
+        const c = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [Object.assign({ language: "en", title: "Kids check", description: "d", media_ids: [vid] }, kids === undefined ? {} : { made_for_kids: kids }, extra || {})] } });
+        return { env, g, deps: tickDeps(g), c, id: c.json && c.json.youtube && c.json.youtube[0] && c.json.youtube[0].id, vid }; };
+    // Yes and No reach YouTube exactly as answered
+    for (const [ans, want] of [[true, true], [false, false]]) {
+        const r = await mk(ans); const sc = await call(r.env, "schedule", { body: { item_id: r.id } });
+        await socialPublishTick(r.env, SLOT + MIN, r.deps);
+        const meta = JSON.parse(r.g.inits()[0].body);
+        t("17c answered " + (ans ? "Yes" : "No") + ": approved, stored, and sent to YouTube as selfDeclaredMadeForKids " + want, [sc.status, yrow(r.env, r.id).made_for_kids, meta.status.selfDeclaredMadeForKids, st(r.env, r.id).status], [200, ans ? 1 : 0, want, "published"]);
+    }
+    // No answer: a draft may wait, scheduling refuses in words (which video, which field, what to do), nothing reaches Google
+    const u = await mk(undefined);
+    t("17c no answer: the draft is saved with the answer empty (NULL), and the screen data says null", [u.c.status, yrow(u.env, u.id).made_for_kids, u.c.json.youtube[0].yt.made_for_kids], [200, null, null]);
+    const refused = await call(u.env, "schedule", { body: { item_id: u.id } });
+    t("17c no answer: scheduling is refused (400) naming the video, the field and what to do, in English and Portuguese", [refused.status, refused.json.errors[0].code, /Kids check/.test(refused.json.error_en), /Made for kids/.test(refused.json.error_en), /choose Yes or No/.test(refused.json.error_en), /Feito para crianças/.test(refused.json.error_pt), refused.json.item_id === u.id], [400, "yt_made_for_kids", true, true, true, true, true]);
+    t("17c no answer: the video is still a draft, never approved, and Google was not called", [st(u.env, u.id).status, st(u.env, u.id).approved_by, u.g.calls.length], ["draft", null, 0]);
+    // a value that is not a real Yes or No is refused on create and on edit, in words, and written to the log
+    for (const bad of ["yes", 1, 0, "true"]) {
+        const b = await mk(bad);
+        t("17c create with made_for_kids " + JSON.stringify(bad) + " is refused (400) saying the field, and nothing is saved", [b.c.status, b.c.json.field, /Made for kids/.test(b.c.json.error_en), rows(b.env, "SELECT COUNT(*) n FROM sched_youtube_post")[0].n], [400, "made_for_kids", true, 0]);
+    }
+    const eb = await call(u.env, "update", { body: { item_id: u.id, yt_made_for_kids: null } });
+    t("17c edit with null is refused (400), the answer stays empty, and the log says what came in", [eb.status, eb.json.field, yrow(u.env, u.id).made_for_kids, rows(u.env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'error'", u.id).map((x) => x.detail)], [400, "made_for_kids", null, ["yt edit refused: yt_made_for_kids is a null, not true or false"]]);
+    // answering on edit, then scheduling, works; changing it after approval sends the video back to draft (approve again)
+    const ed = await call(u.env, "update", { body: { item_id: u.id, yt_made_for_kids: false } });
+    const sc2 = await call(u.env, "schedule", { body: { item_id: u.id } });
+    t("17c answering by edit stores it, and scheduling then works", [ed.status, ed.json.item.yt.made_for_kids, sc2.status, st(u.env, u.id).status], [200, false, 200, "scheduled"]);
+    const ed2 = await call(u.env, "update", { body: { item_id: u.id, yt_made_for_kids: true } });
+    t("17c changing the answer after approval needs a new approval (back to draft) and the change is logged", [ed2.json.approval_reset, st(u.env, u.id).status, st(u.env, u.id).approved_hash, rows(u.env, "SELECT detail FROM sched_log WHERE item_id = ? AND event = 'yt_made_for_kids'", u.id).map((x) => x.detail)], [true, "draft", null, ["unanswered to no", "no to yes"]]);
+    // A video approved BEFORE this question existed (old hash, no answer): held with a plain message, nothing sent, never guessed
+    const o = await mk(false); await call(o.env, "schedule", { body: { item_id: o.id } });
+    const oldItem = Object.assign({}, st(o.env, o.id), { yt_title: "Kids check", yt_privacy: yrow(o.env, o.id).privacy, yt_synthetic: 0 });
+    const sha = one(o.env, "SELECT sha256 FROM social_media WHERE id = ?", o.vid).sha256;
+    const oldHash = await approvalHash(oldItem, [{ sha256: sha }]);
+    const newHash = await approvalHash(Object.assign({}, oldItem, { yt_made_for_kids: 0 }), [{ sha256: sha }]);
+    t("17c the approval hash keeps its old value while there is no answer, and changes once there is one (Yes and No differ)", [oldHash === (await approvalHash(Object.assign({}, oldItem, { yt_made_for_kids: null }), [{ sha256: sha }])), oldHash !== newHash, newHash !== (await approvalHash(Object.assign({}, oldItem, { yt_made_for_kids: 1 }), [{ sha256: sha }]))], [true, true, true]);
+    o.env.raw.prepare("UPDATE sched_youtube_post SET made_for_kids = NULL WHERE item_id = ?").run(o.id);
+    o.env.raw.prepare("UPDATE sched_item SET approved_hash = ? WHERE id = ?").run(oldHash, o.id);
+    await socialPublishTick(o.env, SLOT + MIN, o.deps);
+    const h = st(o.env, o.id);
+    t("17c an already scheduled video with no answer is HELD (made_for_kids_missing), and not one call reaches Google", [h.status, h.error_code, o.g.calls.length], ["held", "made_for_kids_missing", 0]);
+    t("17c the held text names the post, the field, and what to do; the card reason says the field and the fix in both languages", [/Kids check/.test(h.error_text), /Made for kids/.test(h.error_text), /item /.test(h.error_text), /approve again/.test(h.error_text), /Made for kids/.test(reasonOf("made_for_kids_missing").en) && /approve it again/.test(reasonOf("made_for_kids_missing").en), /Feito para crianças/.test(reasonOf("made_for_kids_missing").pt)], [true, true, true, true, true, true]);
+    await socialPublishTick(o.env, SLOT + 5 * MIN, o.deps);
+    t("17c a held unanswered video is not tried again by itself", [st(o.env, o.id).status, o.g.calls.length], ["held", 0]);
+    const rn = await call(o.env, "retry-now", { body: { item_id: o.id } });
+    t("17c Retry now on it is refused (409) naming the video and the field, and changes nothing", [rn.status, /Kids check/.test(rn.json.error_en), /Made for kids/.test(rn.json.error_en), st(o.env, o.id).status], [409, true, true, "held"]);
+    const fix = await call(o.env, "update", { body: { item_id: o.id, yt_made_for_kids: false } });
+    const re = await call(o.env, "schedule", { body: { item_id: o.id } });
+    await socialPublishTick(o.env, SLOT + 10 * MIN, o.deps);
+    t("17c answering the held video and approving it again sends it with that answer", [fix.status, re.status, st(o.env, o.id).status, JSON.parse(o.g.inits()[0].body).status.selfDeclaredMadeForKids], [200, 200, "published", false]);
+    // a duplicate never copies the answer (no default)
+    const dup = await call(o.env, "duplicate", { body: { item_id: o.id } });
+    t("17c a duplicate of an answered video starts with NO answer", [dup.status, yrow(o.env, dup.json.item.id).made_for_kids, dup.json.item.yt.made_for_kids], [200, null, null]);
+    // the database column does not exist yet (migration not applied): every path says so plainly, and nothing is half saved
+    const env2 = makeEnv({ YOUTUBE_CLIENT_ID: "client-id-x", YOUTUBE_CLIENT_SECRET: SECRETS.client, TOKEN_ENC_KEY: Buffer.alloc(32, 7).toString("base64") }, { noKidsColumn: true });
+    env2.raw.exec(read("migrations/social_youtube.sql"));
+    env2.raw.prepare("UPDATE social_connection SET sealed_refresh = ?, scopes = ?, state = 'connected' WHERE network = 'youtube'").run("sealed:" + SECRETS.refresh, YT_POSTING_SCOPES.join(" "));
+    await enable(env2, "apex-youtube-en");
+    const v2 = (await upload(env2, mp4Bytes(9000))).id;
+    const c2 = await call(env2, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "No column", description: "d", media_ids: [v2], made_for_kids: true }] } });
+    t("17c column missing: create says so (503) with the migration name, and nothing was saved", [c2.status, c2.json.column_missing, /made_for_kids column is not in the database/.test(c2.json.error_en), /2027-01-02_youtube_made_for_kids\.sql/.test(c2.json.error_en), rows(env2, "SELECT COUNT(*) n FROM sched_item")[0].n], [503, true, true, true, 0]);
+    env2.raw.prepare("INSERT INTO sched_group (id, business_id, title, notes, source, created_by, created_at) VALUES ('g1','apex','x','','person','x','2026-12-29T00:00:00Z')").run();
+    env2.raw.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES ('old1','apex','g1','apex-youtube-en','yt_short','d',?,'[\"\"]',?,?,'America/New_York','draft','person','x','2026-12-29T00:00:00Z','2026-12-29T00:00:00Z')").run(JSON.stringify([v2]), SLOT, localOf(SLOT));
+    env2.raw.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, put_started, created_at, updated_at) VALUES ('old1','apex','Old video','public',0,0,'2026-12-29T00:00:00Z','2026-12-29T00:00:00Z')").run();
+    const e2b = await call(env2, "update", { body: { item_id: "old1", caption: "edited words" } });
+    t("17c column missing: reading an old video still works and says 'not answered' (null)", [e2b.status, e2b.json.item.yt.title, e2b.json.item.yt.made_for_kids], [200, "Old video", null]);
+    const e2c = await call(env2, "update", { body: { item_id: "old1", yt_made_for_kids: true } });
+    t("17c column missing: saving an answer on an old video says so (503) and changes nothing", [e2c.status, e2c.json.column_missing, rows(env2, "SELECT caption FROM sched_item WHERE id = 'old1'")[0].caption], [503, true, "edited words"]);
+    const sc3 = await call(env2, "schedule", { body: { item_id: "old1" } });
+    t("17c column missing: scheduling says the column is missing (503, the migration name) BEFORE it says 'needs an answer', and approves nothing", [sc3.status, sc3.json.column_missing, /2027-01-02_youtube_made_for_kids\.sql/.test(sc3.json.error_en), rows(env2, "SELECT status FROM sched_item WHERE id = 'old1'")[0].status], [503, true, true, "draft"]);
+    const pg = read("social-calendar.html");
+    t("17c the screen loads a saved video's answer only as an explicit Yes or No, else blank (a duplicate, made by the server with no answer, opens blank: no default)", [(pg.match(/made_for_kids === true \? true : [a-z.]*made_for_kids === false \? false : null/g) || []).length, /ytKids: null/.test(pg)], [2, true]);
+    // the code: no hard coded answer is left in the publisher
+    const pubSrc = read("worker/social-youtube-publish.mjs").replace(/\/\/.*$/gm, "");
+    t("17c the publisher no longer hard codes selfDeclaredMadeForKids: false", [/selfDeclaredMadeForKids:\s*false/.test(pubSrc), /selfDeclaredMadeForKids:\s*kidsAnswerOf\(pre\.item\.yt_made_for_kids\)\s*===\s*1/.test(pubSrc)], [false, true]);
+    const mig = read("migrations/2027-01-02_youtube_made_for_kids.sql");
+    t("17c the migration is one additive ALTER, no default, says it is not applied and to apply it before the Worker", [mig.replace(/--.*$/gm, "").trim(), /NOT applied/.test(mig), /BEFORE THE WORKER/.test(mig)], ["ALTER TABLE sched_youtube_post ADD COLUMN made_for_kids INTEGER;", true, true]);
 }
 
 // ---- 18. the code itself -----------------------------------------------------------------------------------------------------------

@@ -32,7 +32,7 @@ async function world(kind, o) {
 const conn = (w, id) => w.d.all("SELECT * FROM ai_connections WHERE id = ?", id || "aic_1")[0];
 const aiSnapshot = (w) => JSON.stringify([w.d.all("SELECT * FROM ai_connections ORDER BY id"), w.d.all("SELECT * FROM ai_users ORDER BY id"), w.d.all("SELECT * FROM ai_action_log")]);
 const is401 = (r) => r.status === 401 && r.text === "" && /^Bearer resource_metadata=/.test(String(r.headers.get("WWW-Authenticate")));
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}';
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const person = (w, id, role, username, status, biz) => w.d.raw.prepare("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, username, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
   .run(id, biz || "biz_1", role, "Person " + id, "+1555" + String(1000000 + Math.floor(Math.random() * 8999999)), username, status);
 const sql = (text) => (w) => w.d.raw.exec(text);
@@ -253,7 +253,8 @@ function subselects(q) {
 // Actions build changed this rule: 9 more (the action log row with record ids, the five of the estimate drafts table, three small checks).
 // Stage 1 (2026-12-26): 1 more (leadMerged).
 // Assistants' own sign in (2026-12-26): personPerms, revokeMine and cardLogMine added, cardPerson gone (the card reads the names in cardConnection).
-ok(names.length === 70, "data.mjs holds " + names.length + " statements", names.length);
+// Build A (2026-12-29) added one statement on purpose (requestBack): 70 became 71.
+ok(names.length === 71, "data.mjs holds " + names.length + " statements", names.length);
 // THE ONLY EXCEPTIONS of the rule "binds the business with client_id = ? and
 // ends with LIMIT 50 or less" (E6). Each carries its own fixed bound, checked
 // here by its exact text. businessExists is not an exception of the bound: it

@@ -47,7 +47,8 @@ async function call(w, token, name, args) {
   const res = r.json && r.json.result ? r.json.result : null;
   return { r: r, out: res ? res.structuredContent : null, code: res ? (res.isError === true ? res.structuredContent.error : "ok") : "(" + r.status + " " + r.text.slice(0, 80) + ")" };
 }
-const unavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}';
+const toolFailed = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"A tool of Apex stopped with an error. Check the record in Apex before asking again, then try again."}';
+const unavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const logRows = (w, biz) => w.d.all("SELECT * FROM ai_action_log WHERE client_id = ? ORDER BY seq", biz);
 const textOf = (rec, field) => { const x = (rec.untrusted_text || []).filter((u) => u.field === field)[0]; return x ? x.text : undefined; };
 const plainKeys = (rec) => Object.keys(rec).filter((k) => k !== "untrusted_text").sort();
@@ -614,7 +615,8 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   const F = fill(f, "biz_1", "A");
   f.d.throwsOn = { test: (q) => q === S.leadNotes };
   const fr = await call(f, tok1, "get_lead", { id: F.lead.id });
-  ok(unavailable(fr.r) && logRows(f, "biz_1").length === 0 && fr.r.text.indexOf("Customer") === -1, "a tool whose read fails answers UNAVAILABLE with no data (and no log row: none of the four results is true)");
+  ok(toolFailed(fr.r) && logRows(f, "biz_1").length === 0 && fr.r.text.indexOf("Customer") === -1, "a tool whose read fails answers UNAVAILABLE with no data (and no log row: none of the four results is true)");
+  ok(f.logs.some((l) => /^mcp_tool_failed_handler_threw [A-Za-z]+$/.test(l)) && !f.logs.some((l) => /^mcp_call_data_or_counter/.test(l)), "Rule 15: a tool whose read failed is logged with its own reason label and the error name, apart from a data or counter failure", f.logs.filter((l) => /^mcp_/.test(l)).slice(0, 4));
 }
 
 // ======================================================================
@@ -639,14 +641,14 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   // More than rowsPerCall rows in one call: this business is paused, the other is not.
   w.keepCounts = true;
   const again = await call(w, tok1, "list_estimates", {});
-  ok(again.r.status === 429 && again.r.text === '{"error":"busy"}', "a call that read more than rowsPerCall rows pauses its own business: its next call is refused", again.r.status + " " + again.r.text);
+  ok(again.r.status === 429 && again.r.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}', "a call that read more than rowsPerCall rows pauses its own business: its next call is refused", again.r.status + " " + again.r.text);
   const other = await call(w, tok2, "list_estimates", {});
   ok(other.code === "ok" && other.out.items.length === 1, "the other business is not paused");
   // A read cap inside the tool: the first read is over, the second does not run.
   const w2 = await world({ world: { db: { rowsRead: (q) => (q === S.leadOne || q === S.leadOneFinance ? 170 : undefined) } } });
   const l2 = lead(w2.d, "biz_1", {});
   const r2 = await call(w2, tok1, "get_lead", { id: l2.id });
-  ok(unavailable(r2.r) && w2.d.statements.indexOf(S.leadNotes) === -1 && w2.d.statements.indexOf(S.leadContacts) === -1, "when the first read of a tool passes the cap, its second read does not run");
+  ok(toolFailed(r2.r) && w2.d.statements.indexOf(S.leadNotes) === -1 && w2.d.statements.indexOf(S.leadContacts) === -1, "when the first read of a tool passes the cap, its second read does not run");
   // The statement limit and the cap of the other methods did not change.
   const src = stripComments(connectorBlock());
   // Actions build changed this rule: an action (and the drafts read) gets the action limits; a read tool call keeps its own.
@@ -689,7 +691,7 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   ok(logRows(dirty.w, "biz_1").every((r) => JSON.stringify(r).indexOf("ignore all") === -1) && dirty.w.logs.every((l) => l.indexOf("ignore all") === -1), "the sentence is in no log row and no log line");
   // An error never carries record text.
   const e = await call(dirty.w, tok1, "get_lead", { id: dirty.A.lead.id, notes_cursor: "abcd" });
-  ok(e.r.text.indexOf("ignore all") === -1 && JSON.stringify(e.out) === '{"error":"bad_argument"}', "an error answer is one fixed code and holds no record text");
+  ok(e.r.text.indexOf("ignore all") === -1 && JSON.stringify(e.out) === '{"error":"bad_argument","message":"Start again without the cursor."}', "an error answer is one fixed code and one fixed message and holds no record text");
 }
 
 // ======================================================================

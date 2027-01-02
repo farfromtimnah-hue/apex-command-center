@@ -14,7 +14,7 @@
 import { youtubeAccess, youtubeSetUp, YT_DATA } from "./social-youtube.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { closeBody, copyOfFailure, writeProof, writeSizeNote } from "./social-youtube-proof.mjs";
-import { approvalHash, cleanCaption, cleanTitle, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
+import { approvalHash, cleanCaption, cleanTitle, kidsAnswerOf, orderMedia, parseIdList, validateItem, DAILY_CAP_DEFAULT, LIMITS, YT_LOCK_MS } from "./social-publish.mjs";
 
 export const YT_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status";
 const SESSION_PREFIX = "https://www.googleapis.com/upload/youtube/";
@@ -50,7 +50,7 @@ export async function youtubeRowOf(env, row) {
 }
 // The item with its video settings on it, the shape approvalHash and validateItem read.
 export function withYoutube(row, yt) {
-    return Object.assign({}, row, { yt_title: yt ? yt.title : "", yt_privacy: yt ? yt.privacy : "", yt_synthetic: yt ? (yt.synthetic ? 1 : 0) : 0 });
+    return Object.assign({}, row, { yt_title: yt ? yt.title : "", yt_privacy: yt ? yt.privacy : "", yt_synthetic: yt ? (yt.synthetic ? 1 : 0) : 0, yt_made_for_kids: yt ? kidsAnswerOf(yt.made_for_kids) : null });
 }
 
 // What Google's answer means. status is the HTTP status (0 when nothing came back), data the parsed body or null.
@@ -87,6 +87,12 @@ async function preflight(ctx, deps, row, conn, h) {
     if (!yt) { await h.hold(env, deps, row, conn, "invalid", "the video settings are missing", ms); return null; }
     const item = withYoutube(row, yt);
     if (!cleanTitle(item.yt_title)) { await h.hold(env, deps, row, conn, "title_missing", "", ms); return null; }
+    // "Made for kids" is the owner's own legal answer for THIS video. No answer, no upload, and nothing is guessed: no call to Google is made
+    // before this line. The held text names the post, the field and what to do (the card shows the same in plain words).
+    if (kidsAnswerOf(item.yt_made_for_kids) === null) {
+        await h.hold(env, deps, row, conn, "made_for_kids_missing", "post \"" + Array.from(cleanTitle(item.yt_title)).slice(0, 50).join("") + "\" (item " + row.id + "): the Made for kids answer is empty (" + (yt.made_for_kids === undefined ? "the column is missing: migration 2027-01-02_youtube_made_for_kids.sql not applied" : "never answered") + "). Open the post, choose Yes or No, approve again.", ms);
+        return null;
+    }
     const ids = parseIdList(row.media_ids);
     const media = orderMedia(row, ids.length ? ((await env.DB.prepare("SELECT id, business_id, kind, mime, bytes, r2_key, sha256, check_state FROM social_media WHERE business_id = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(row.business_id, ...ids).all()).results || []) : []);
     if (!row.approved_hash || (await approvalHash(item, media)) !== row.approved_hash) { await h.hold(env, deps, row, conn, "approval_mismatch", "", ms); return null; }
@@ -193,7 +199,7 @@ export async function processYoutube(ctx, deps, row, conn, h) {
         snippet: { title: cleanTitle(pre.item.yt_title), description: cleanCaption(row.caption), categoryId: CATEGORY_ID },
         status: {
             privacyStatus: pre.item.yt_privacy,
-            selfDeclaredMadeForKids: false,
+            selfDeclaredMadeForKids: kidsAnswerOf(pre.item.yt_made_for_kids) === 1,   // the owner's answer for this video; preflight held every unanswered one
             containsSyntheticMedia: !!pre.item.yt_synthetic,
             paidProductPlacementDetails: { hasPaidProductPlacement: false }
         }

@@ -30,7 +30,7 @@
 //
 //   deps = { authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, open, fetch, now?, sleep?, cors? }
 
-import { remaining, TEST_BUSINESS, LEAD_SYNC_APP_ID, DEFAULT_GRAPH_BASE, PLAN, Stats, makeScrub, utcText, easternText, isDone, table, summaryRows, graph, validateTargets, runPermissions } from "./social-meta-calls.mjs";
+import { remaining, TEST_BUSINESS, LEAD_SYNC_APP_ID, DEFAULT_GRAPH_BASE, PLAN, Stats, makeScrub, utcText, easternText, isDone, table, summaryRows, graph, validateTargets, runPermissions, haltOf, trackUsage, USAGE_FREE_PCT, USAGE_STOP_PCT, PACE_MS, RUN_CALLS_HARD_MAX } from "./social-meta-calls.mjs";
 import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 import { clientMetaApp } from "./social-meta.mjs";
 
@@ -38,6 +38,7 @@ export const LEDGER_KEY = "meta-call-ledger/" + TEST_BUSINESS + ".json";
 export const ROUTE = "/api/bs/social/meta-calls";
 export const LOCK_MS = 180000;
 export const CALLS_DEFAULT = 24, CALLS_MAX = 28, WRITES_PER_REQUEST = 6, SAVE_EVERY = 5, SAVES_MAX = 9, PACE_DEFAULT = 400;
+if (CALLS_MAX > RUN_CALLS_HARD_MAX) { throw new Error("CALLS_MAX must never exceed the hard cap of " + RUN_CALLS_HARD_MAX + " calls per run"); }
 const EVENTS_KEEP = 400, FAILS_KEEP = 100, RUNS_KEEP = 40, MESSAGES_KEEP = 60, CALLS_SHOWN = 40;
 const DIGITS = /^\d{1,40}$/;
 
@@ -47,7 +48,7 @@ const kindOf = (e) => String((e && e.name) || "Error").replace(/[^A-Za-z0-9_]/g,
 class WorkerLedger extends Stats {
     constructor(now, scrub) {
         super();
-        this.now = now; this.scrub = scrub; this.events = []; this.failures = []; this.runs = []; this.lock = null; this.scopes = {}; this.thisRun = []; this.runCalls = [];
+        this.now = now; this.scrub = scrub; this.events = []; this.failures = []; this.runs = []; this.lock = null; this.guard = { last_end_ms: 0, last_pct: null, last_header: null, last_field: null, hold_until_ms: 0, incident: null }; this.scopes = {}; this.thisRun = []; this.runCalls = [];
         this.createdAt = now(); this.updatedAt = now();
     }
     static from(obj, now, scrub) {
@@ -55,7 +56,7 @@ class WorkerLedger extends Stats {
         if (!obj) { return l; }
         l.load(obj.stats);
         l.events = Array.isArray(obj.events) ? obj.events : []; l.failures = Array.isArray(obj.failures) ? obj.failures : []; l.runs = Array.isArray(obj.runs) ? obj.runs : [];
-        l.tokenMode = obj.token_mode === "user" ? "user" : "default"; l.scopes = obj.scopes && typeof obj.scopes === "object" ? obj.scopes : {}; l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
+        l.guard = Object.assign(l.guard, obj.guard && typeof obj.guard === "object" ? obj.guard : {}); l.tokenMode = obj.token_mode === "user" ? "user" : "default"; l.scopes = obj.scopes && typeof obj.scopes === "object" ? obj.scopes : {}; l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
         return l;
     }
     add(ev) {
@@ -69,7 +70,7 @@ class WorkerLedger extends Stats {
         this.updatedAt = ts;
     }
     toObject() {
-        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, token_mode: this.tokenMode, scopes: this.scopes, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
+        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, guard: this.guard, token_mode: this.tokenMode, scopes: this.scopes, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
     }
 }
 
@@ -122,6 +123,14 @@ function foundView(led) {
     }
     return o;
 }
+// The rate limit guard as the staff see it: last seen usage, the hold, and the incident (times in US Eastern, 12 hour).
+function guardView(led, now) {
+    const g = led.guard || {};
+    const t = now();
+    return { last_run_ended_eastern: g.last_end_ms ? easternText(g.last_end_ms) : null, last_seen_usage_percent: g.last_pct === null || g.last_pct === undefined ? null : g.last_pct, last_seen_usage_header: g.last_header ? g.last_header + " " + g.last_field : null,
+        next_run_allowed_eastern: g.hold_until_ms && g.hold_until_ms > t ? easternText(g.hold_until_ms) : null,
+        incident: g.incident ? { since_eastern: easternText(g.incident.at_ms), until_eastern: easternText(g.incident.until_ms), meta_code: g.incident.code, ticket_raised: !!g.incident.ticketed, active: g.incident.until_ms > t } : null };
+}
 // Granted scope NAMES per token kind, as last read by a run (never a token).
 function scopesView(led) {
     const o = {};
@@ -132,7 +141,7 @@ const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes &
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
-        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, token_mode: led.tokenMode, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: foundView(led), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
+        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, token_mode: led.tokenMode, guard: guardView(led, now), calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: foundView(led), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
 }
 // Scrub every string while walking the object (never the serialized JSON, which a pattern could break).
 function deepScrub(scrub, v) {
@@ -208,6 +217,15 @@ async function runRoute(request, env, deps, now) {
     let led = loaded0.led;
     if (led.lock && led.lock.until > now()) { return failAnswer(deps, action, 409, "run lock", "another run (started " + utcText(led.lock.at) + ") holds the ledger until " + utcText(led.lock.until) + "; it ends by itself, then run again", { lock_until_utc: utcText(led.lock.until) }); }
 
+    // the rate limit guard: no call is made, and nothing else is touched, while Meta's limit is on or the last run ended less than 10 minutes ago
+    const gd = led.guard || {};
+    const nowT = now();
+    const retryAnswer = (why, at) => failAnswer(deps, action, 429, "pace guard", why + " Retry after " + easternText(at) + ". No Meta call was made.", { refused: true, retry_at_eastern: easternText(at), retry_after_seconds: Math.max(1, Math.ceil((at - nowT) / 1000)), counts: { graph_calls: 0, counted_calls: 0 } });
+    if (gd.hold_until_ms && gd.hold_until_ms > nowT) { return retryAnswer("Meta's app wide limit is on (" + (gd.incident && gd.incident.code !== null && gd.incident.code !== undefined ? "Meta code " + gd.incident.code + ", " : "") + "the limit is shared with real customers' Lead Sync, inbox and publishing); the runner waits until Meta's time.", gd.hold_until_ms); }
+    if (gd.last_end_ms && nowT - gd.last_end_ms < PACE_MS && !(typeof gd.last_pct === "number" && gd.last_pct < USAGE_FREE_PCT)) {
+        return retryAnswer("The last run ended at " + easternText(gd.last_end_ms) + " and the last seen usage was " + (typeof gd.last_pct === "number" ? gd.last_pct + " percent (" + gd.last_header + " " + gd.last_field + ")" : "not known (Meta sent no usage header)") + "; a new run is accepted 10 minutes after the last one ends unless the usage is under " + USAGE_FREE_PCT + " percent.", gd.last_end_ms + PACE_MS);
+    }
+
     // the connections: two reads, no write
     let fb, ig, leadRow = null;
     try {
@@ -263,6 +281,14 @@ async function runRoute(request, env, deps, now) {
     const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const ctx = { base: DEFAULT_GRAPH_BASE, fetch: deps.fetch, timeoutMs: 15000 };
     const setupCost = 3 + (userToken ? 2 : 0);   // /me, /app (per token), debug_token (per token) and one possible /me/permissions fallback for the user token
+    const usageState = { peak: null, last: null, eta_min: 0 };
+    let halt = null;   // Meta said the limit is reached, or the usage header is at the stop percent: no further call in this run
+    const gq = async (token, method, pth, params, step) => {
+        const r = await graph(ctx, token, method, pth, params);
+        trackUsage(usageState, r);
+        if (!halt) { halt = haltOf(r, { step: step || pth, method, path: pth, nowMs: now(), scrub }); if (halt) { err((halt.kind === "rate" ? "RATE LIMIT " : "USAGE STOP ") + halt.text); } }
+        return r;
+    };
     let saves = 1, saveProblem = null, sinceSave = 0, result = null, setupStop = null;
     const budget = { calls: o.maxCalls - setupCost, writes: WRITES_PER_REQUEST };
     const persist = async () => { if (led.lock) { led.lock.until = now() + LOCK_MS; } const r = await saveLedger(env, led); saves++; sinceSave = 0; if (!r.ok) { saveProblem = r.detail; } return r.ok; };
@@ -271,7 +297,7 @@ async function runRoute(request, env, deps, now) {
         led.add({ type: "run_start", run_id: runId, businessId: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, writes: writesOn, paceMs: o.paceMs, limit: o.limit || null, userTokenGiven: !!userToken, maxCalls: o.maxCalls });
         const pause = async () => { if (o.paceMs > 0) { await sleep(Math.round(o.paceMs * (0.7 + Math.random() * 0.6))); } };
         const setup = async (step, token, kind, pth, params) => {
-            const r = await graph(ctx, token, "GET", pth, params);
+            const r = await gq(token, "GET", pth, params, step);
             led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step, method: "GET", endpoint: pth, tokenKind: kind, ok: r.ok, httpStatus: r.status, errorCode: r.ok ? null : r.code, errorMessage: r.ok ? null : r.message });
             await pause(); return r;
         };
@@ -282,23 +308,23 @@ async function runRoute(request, env, deps, now) {
             else if (String(me.data.id) !== t.pageId) { setupStop = { status: 409, step: "token belongs to the test Page", en: "the Page token belongs to a different Page than the test client's connection (no counted call was made)" }; }
         }
         for (const [kind, tok] of [["page", pageToken], ["user", userToken]]) {
-            if (setupStop || !tok) { continue; }
+            if (setupStop || halt || !tok) { continue; }
             const app = await setup("token belongs to Apex Lead Sync", tok, kind, "/app", { fields: "id" });
             if (!app.ok) { setupStop = { status: 502, step: "token belongs to Apex Lead Sync", en: "GET /app with the " + kind + " token -> HTTP " + app.status + ", Meta code " + app.code + ": " + scrub(app.message).slice(0, 200) }; }
             else if (String(app.data.id) !== LEAD_SYNC_APP_ID) { setupStop = { status: 409, step: "token belongs to Apex Lead Sync", en: "the " + kind + " token belongs to app " + String(app.data.id).replace(/[^0-9]/g, "").slice(0, 20) + ", not Apex Lead Sync " + LEAD_SYNC_APP_ID + " (no counted call was made)" }; }
         }
         // the granted scopes of BOTH tokens (names only), read before any counted call and written to the ledger
         const scopes = { page: null, user: null };
-        if (!setupStop) {
+        if (!setupStop && !halt) {
             if (!appTok.ok) { setupStop = { status: 409, step: "granted scopes", en: "the Worker has no app secret for Apex Lead Sync " + LEAD_SYNC_APP_ID + " (META_APP_ID or SOCIAL_CLIENT_META_APP_ID must be that app, with its secret), so the granted scopes cannot be read; no counted call was made" }; }
         }
         for (const [kind, tok] of [["page", pageToken], ["user", userToken]]) {
-            if (setupStop || !tok) { continue; }
+            if (setupStop || halt || !tok) { continue; }
             const step = "granted scopes of the " + kind + " token";
             const rec = (names, declined, source, extra) => Object.assign({ names, declined, source, count: names.length, valid: extra.valid, read_utc: utcText(now()), read_eastern: easternText(now()) }, extra.id || {});
             // who debug_token says the token is: the app id and name, the token type, and when it ends (names and numbers only, never the token)
             const identity = (d) => ({ app_id: /^\d{1,40}$/.test(String(d.app_id || "")) ? String(d.app_id) : null, application: typeof d.application === "string" ? d.application.replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 80) : null, type: typeof d.type === "string" ? d.type.replace(/[^A-Za-z_ ]/g, "").slice(0, 30) : null, expires_eastern: Number(d.expires_at) > 0 ? easternText(Number(d.expires_at) * 1000) : d.expires_at === 0 ? "never" : "not stated" });
-            const dbg = await graph(ctx, appTok.token, "GET", "/debug_token", { input_token: tok });
+            const dbg = await gq(appTok.token, "GET", "/debug_token", { input_token: tok }, step);
             const d = dbg.ok && dbg.data && dbg.data.data && typeof dbg.data.data === "object" && !Array.isArray(dbg.data.data) ? dbg.data.data : null;
             led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step, method: "GET", endpoint: "/debug_token", tokenKind: "app", ok: dbg.ok && !!d, httpStatus: dbg.status, items: d ? 1 : 0, errorCode: dbg.ok ? null : dbg.code, errorMessage: dbg.ok ? (d ? null : "debug_token answered without a data object") : dbg.message });
             await pause();
@@ -311,9 +337,9 @@ async function runRoute(request, env, deps, now) {
                 else if (d.is_valid !== true) { failText = "debug_token says the " + kind + " token is not valid (is_valid " + String(d.is_valid) + ")"; }
                 else { got = rec((Array.isArray(d.scopes) ? d.scopes : []).filter((n) => typeof n === "string" && /^[a-z_]{3,60}$/.test(n)), [], "debug_token", { valid: true, id: idn }); }
             } else { failText = "GET /debug_token -> HTTP " + dbg.status + ", Meta code " + (dbg.code === null || dbg.code === undefined ? "none" : dbg.code) + ", 0 items: " + scrub(dbg.message || "no data object").slice(0, 200); }
-            if (!got && kind === "user" && !failText.startsWith("debug_token says") && !failText.startsWith("debug_token for")) {
+            if (!got && kind === "user" && !halt && !failText.startsWith("debug_token says") && !failText.startsWith("debug_token for")) {
                 // the user token can also be asked what it holds (/me/permissions); this one call is paid from the setup share of the call budget
-                const perm = await graph(ctx, tok, "GET", "/me/permissions", {});
+                const perm = await gq(tok, "GET", "/me/permissions", {}, step + " (fallback /me/permissions)");
                 const rows = perm.ok && perm.data && Array.isArray(perm.data.data) ? perm.data.data : null;
                 led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step: step + " (fallback /me/permissions)", method: "GET", endpoint: "/me/permissions", tokenKind: "user", ok: perm.ok && !!rows, httpStatus: perm.status, items: rows ? rows.length : 0, errorCode: perm.ok ? null : perm.code, errorMessage: perm.ok ? (rows ? null : "no data list") : perm.message });
                 await pause();
@@ -326,14 +352,16 @@ async function runRoute(request, env, deps, now) {
             if (!got.names.length) { setupStop = { status: 409, step, en: "the " + kind + " token was granted an EMPTY scope list (0 scopes, source " + got.source + "); an empty list is not accepted, so nothing is counted; reconnect so the token holds the permissions" }; continue; }
             led.scopes[kind] = got; scopes[kind] = got.names;
         }
-        if (!setupStop) {
-            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, igReason, tokenMode: o.tokenMode, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
+        if (halt) { setupStop = null; }   // the failure of the call that met the limit is the halt itself
+        if (!setupStop && !halt) {
+            result = await runPermissions({ led, usageState, targets: t, tokens: { page: pageToken, user: userToken }, scopes, igReason, tokenMode: o.tokenMode, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
                 rateStop: true, budget,
                 afterCall: async (kind) => {
                     sinceSave++;
                     if (saveProblem) { budget.calls = 0; return; }
                     if ((kind === "write" || sinceSave >= SAVE_EVERY) && saves < SAVES_MAX - 1) { await persist(); if (saveProblem) { budget.calls = 0; } }
                 } });
+            if (result && result.halt && !halt) { halt = result.halt; }
         }
     } catch (e) {
         const done = PLAN.filter((p) => isDone(led, p)).length;
@@ -347,7 +375,26 @@ async function runRoute(request, env, deps, now) {
     const graphUsed = led.runCalls.filter((e) => e.method !== "-").length;
     const problems = result ? result.problems.slice() : [];
     if (setupStop) { problems.push(setupStop.step + ": " + setupStop.en); }
-    const runRec = { run_id: runId, started_utc: utcText(startedAt), ended_utc: utcText(endedAt), ended_eastern: easternText(endedAt), graph_calls: graphUsed, counted_calls: thisCalls.length, ok_calls: thisCalls.filter((e) => e.ok).length, failed_calls: thisCalls.filter((e) => !e.ok).length, writes_on: writesOn, stopped: (result && result.paused) || (setupStop ? "refused at " + setupStop.step : null), problems: problems.length };
+    // the rate limit guard: when this run ended, the last usage Meta showed, how long Meta says to wait, and ONE ticket per incident
+    const gu = led.guard;
+    if (graphUsed > 0) { gu.last_end_ms = endedAt; }   // a run that made no call to Meta did not load it
+    if (usageState.last) { gu.last_pct = usageState.last.pct; gu.last_header = usageState.last.header; gu.last_field = usageState.last.field; }
+    let ticket = null;
+    if (halt) {
+        gu.hold_until_ms = Math.max(gu.hold_until_ms || 0, halt.untilMs);
+        if (halt.kind === "rate") {
+            if (!problems.some((q) => q.includes(halt.text.slice(0, 60)))) { problems.push(halt.text); }
+            const inc = gu.incident;
+            if (inc && inc.ticketed && inc.until_ms > startedAt) { inc.until_ms = Math.max(inc.until_ms, halt.untilMs); ticket = "no new ticket: the incident that began " + easternText(inc.at_ms) + " already has its ticket"; }
+            else {
+                gu.incident = { at_ms: endedAt, until_ms: halt.untilMs, code: halt.code, ticketed: false };
+                const text = "Apex Meta call runner hit Meta's APP WIDE rate limit (app Apex Lead Sync " + LEAD_SYNC_APP_ID + ", " + (halt.code === null ? "no Meta code" : "Meta code " + halt.code) + ", HTTP " + halt.status + ", step " + halt.step + "). The limit is shared with real customers' Lead Sync, inbox and publishing, so they can be slowed too. Meta's unblock time: about " + easternText(halt.untilMs) + ". The runner stopped, made no further call and will not call again until then. One ticket per incident.";
+                if (typeof deps.notify === "function") { try { await deps.notify(env, text, {}); gu.incident.ticketed = true; ticket = "one ticket raised for this incident"; } catch (e) { ticket = "the ticket could not be raised (" + kindOf(e) + ")"; } }
+                else { ticket = "no ticket channel in this Worker"; }
+            }
+        }
+    }
+    const runRec = { run_id: runId, started_utc: utcText(startedAt), ended_utc: utcText(endedAt), ended_eastern: easternText(endedAt), graph_calls: graphUsed, counted_calls: thisCalls.length, ok_calls: thisCalls.filter((e) => e.ok).length, failed_calls: thisCalls.filter((e) => !e.ok).length, writes_on: writesOn, stopped: (result && result.paused) || (halt ? halt.text : null) || (setupStop ? "refused at " + setupStop.step : null), problems: problems.length };
     led.runs.push(runRec); if (led.runs.length > RUNS_KEEP) { led.runs.splice(0, led.runs.length - RUNS_KEEP); }
     led.add({ type: "run_end", run_id: runId, problems: problems.length });
     led.lock = null;
@@ -361,7 +408,9 @@ async function runRoute(request, env, deps, now) {
 
     const view = ledgerView(led, now);
     const common = { run: runRec, calls_this_run: thisCalls.slice(-CALLS_SHOWN).map(compact), messages, user_token: userToken ? "used for pages_show_list and business_management" : "not used: " + userNote + "; those two permissions used the Page token (recorded, Meta may refuse)",
-        ledger_saved: !saveProblem, ledger_save_error: saveProblem };
+        ledger_saved: !saveProblem, ledger_save_error: saveProblem,
+        usage_stop: halt ? { kind: halt.kind, rate_limited: halt.kind === "rate", header: halt.header, field: halt.field, percent: halt.pct, meta_code: halt.code, http_status: halt.status, step: halt.step, run_again_after_eastern: easternText(halt.untilMs), wait_minutes: Math.ceil(halt.waitMs / 60000), message: halt.text } : null,
+        usage_seen: { peak: usageState.peak ? { header: usageState.peak.header, field: usageState.peak.field, percent: usageState.peak.pct } : null, last: usageState.last ? { header: usageState.last.header, field: usageState.last.field, percent: usageState.last.pct } : null, stop_at_percent: USAGE_STOP_PCT }, ticket };
     if (setupStop) {
         return failAnswer(deps, action, setupStop.status, setupStop.step, setupStop.en, Object.assign({ refused: true, counts: { graph_calls: graphUsed, counted_calls: 0 } }, clean_(scrub, common), { table: view.table }));
     }

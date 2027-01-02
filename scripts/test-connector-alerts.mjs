@@ -13,8 +13,8 @@ const S = mod.MCP_STATEMENTS;
 const START = clock.now;
 const BIZ = (id) => "mcpb:" + id;
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
-const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy"}';
-const UNAVAILABLE_BYTES = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}';
+const UNAVAILABLE_BYTES = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
 const form = (o) => Object.keys(o).map((k) => k + "=" + encodeURIComponent(o[k])).join("&");
 const hourNow = () => new Date(clock.now).toISOString().slice(0, 13);
 const allTexts = [];   // every alert text this file saw leave
@@ -89,8 +89,11 @@ const fill = (w, biz, kind, n) => w.ns.state(BIZ(biz)).db.prepare("INSERT INTO m
 // ======================================================================
 const tally = (read, written) => ({ statements: 1, rowsRead: read, rowsWritten: written || 0 });
 {
-  // Both budgets 0, as built: it never alerts.
-  ok(OBJECT_LIMITS.accountRowsReadBudget === 0 && OBJECT_LIMITS.accountRowsWrittenBudget === 0, "as built both account budgets are 0");
+  // Build A (2026-12-29, part 5) changed this rule on purpose. Old: "as built both account budgets are 0" (the alarm was off).
+  // New: as built the alarm is ON, 50,000 rows read and 20,000 rows written a day. A budget of 0 still means off, and that is still tested here.
+  ok(OBJECT_LIMITS.accountRowsReadBudget === 50000 && OBJECT_LIMITS.accountRowsWrittenBudget === 20000, "as built the account budgets are 50,000 rows read and 20,000 rows written");
+  OBJECT_LIMITS.accountRowsReadBudget = 0;
+  OBJECT_LIMITS.accountRowsWrittenBudget = 0;
   const w = world();
   for (let i = 0; i < 6; i++) { await w.direct(() => w.W.mcpAddRows(w.env, null, "biz_" + i, tally(900000, 900000))); }
   ok(w.sent.length === 0 && w.d.alerts().length === 0, "with both budgets 0 the account alert does not fire, whatever the rows", w.sent);

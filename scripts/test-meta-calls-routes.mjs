@@ -4,7 +4,7 @@
 import { t, finish, logged } from "./social-scheduler-test-kit.mjs";
 import { makeClientEnv, connectClient, clientPlatform, portalDeps, CLIENT, CLIENT_B, CLIENT_PAGE, CLIENT_IG, CLIENT_TOKEN, one, rows, T0 } from "./social-client-test-kit.mjs";
 import { handleBsMetaCalls, LEDGER_KEY, CALLS_MAX, WRITES_PER_REQUEST, ROUTE } from "../worker/social-meta-calls-routes.mjs";
-import { PLAN, LEAD_SYNC_APP_ID, READS_REQUIRED, WRITES_REQUIRED } from "../worker/social-meta-calls.mjs";
+import { PLAN, LEAD_SYNC_APP_ID, READS_REQUIRED, WRITES_REQUIRED, RUN_CALLS_HARD_MAX } from "../worker/social-meta-calls.mjs";
 import { readFileSync } from "node:fs";
 
 const USER_TOKEN = "LEADSYNC-USER-TOKEN-FAKE-5";
@@ -36,14 +36,22 @@ function world(o) {
     const ops = { d1: 0, r2: 0, fetch: 0, d1Writes: [], opened: 0 };
     const rawDb = env.DB;
     env.DB = { prepare: (sql) => { if (!/^\s*select/i.test(sql)) { ops.d1Writes.push(sql.slice(0, 60)); } const st = rawDb.prepare(sql); const wrap = (fn) => async () => { ops.d1++; return fn(); }; return { bind: (...b) => { const s2 = st.bind(...b); return { first: wrap(() => s2.first()), all: wrap(() => s2.all()), run: wrap(() => s2.run()) }; } }; }, batch: rawDb.batch };
-    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, scopePage: null, scopeUser: null, debugFail: null, debugFailUser: false, debugDataUser: null, declinedUser: null, permsFail: false, debugData: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
-    const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, headers: { get: () => null } });
+    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, rateCode: 4, rateMessage: null, rateStatus: 400, usageAfter: null, tickets: [], appUsage: null, bucUsage: null, usageOff: false, noSubscription: false, media: null, scopePage: null, scopeUser: null, debugFail: null, debugFailUser: false, debugDataUser: null, declinedUser: null, permsFail: false, debugData: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
+    // Meta sends its usage headers on every answer; the fake does too (low numbers unless a test sets meta.appUsage, meta.bucUsage or meta.usageOff)
+    const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, headers: { get: (n) => {
+        const h = String(n).toLowerCase();
+        if (meta.usageOff) { return null; }
+        if (h === "x-app-usage") { return JSON.stringify(meta.usageAfter && meta.calls.length > meta.usageAfter.n ? meta.usageAfter.usage : (meta.appUsage || { call_count: 4, total_time: 3, total_cputime: 2 })); }
+        if (h === "x-business-use-case-usage" && meta.bucUsage) { return JSON.stringify(meta.bucUsage); }
+        return null;
+    } } });
     const fetch = async (url, init) => {
         ops.fetch++;
         const u = new URL(url); const path = u.pathname.replace(/^\/v\d+\.\d+/, ""); const method = (init && init.method) || "GET"; const auth = init.headers.Authorization;
         meta.calls.push({ method, path, auth, url: String(url), query: Object.fromEntries(u.searchParams), body: init.body ? String(init.body) : null });
         const isUser = auth === "Bearer " + USER_TOKEN;
         if (path === "/debug_token") {
+            if (meta.rate && meta.rate.test("GET /debug_token")) { return reply({ error: { code: meta.rateCode, message: meta.rateMessage || "Application request limit reached", type: "OAuthException", fbtrace_id: "RL1" } }, meta.rateStatus); }
             if (auth !== "Bearer " + APP_TOKEN) { return reply({ error: { code: 190, message: "debug_token needs the app token, got " + auth, type: "OAuthException" } }, 400); }
             if (meta.debugFail || (meta.debugFailUser && u.searchParams.get("input_token") === USER_TOKEN)) { return reply({ error: { code: 190, message: "debug_token refused", type: "OAuthException", fbtrace_id: "DBG1" } }, 400); }
             const inputIsUser = u.searchParams.get("input_token") === USER_TOKEN;
@@ -52,7 +60,7 @@ function world(o) {
         }
         if (auth !== "Bearer " + CLIENT_TOKEN && !isUser) { return reply({ error: { code: 190, message: "Invalid OAuth access token " + auth, type: "OAuthException" } }, 400); }
         const key = method + " " + path;
-        if (meta.rate && meta.rate.test(key)) { return reply({ error: { code: 4, message: "Application request limit reached", type: "OAuthException", fbtrace_id: "RL1" } }, 400); }
+        if (meta.rate && meta.rate.test(key)) { return reply({ error: { code: meta.rateCode, message: meta.rateMessage || "Application request limit reached", type: "OAuthException", fbtrace_id: "RL1" } }, meta.rateStatus); }
         if (meta.fail && meta.fail.test(key)) { return reply({ error: { code: 10, message: "Fake failure for " + key + " using " + auth, type: "OAuthException", fbtrace_id: "TRACE9" } }, 400); }
         const list = (n) => ({ data: Array.from({ length: n }, (_, i) => ({ id: "x" + i })) });
         if (key === "GET /me/permissions") { if (!isUser || meta.permsFail) { return reply({ error: { code: 100, message: "perms refused", type: "OAuthException" } }, 400); } return reply({ data: (meta.scopeUser || ALL14).map((n) => ({ permission: n, status: "granted" })).concat((meta.declinedUser || []).map((n) => ({ permission: n, status: "declined" }))) }); }
@@ -78,7 +86,7 @@ function world(o) {
         return reply(list(3));
     };
     const p = clientPlatform(env);
-    const deps = (extra) => portalDeps(env, p, Object.assign({ fetch, sleep: async () => {}, now: () => meta.clock || T0, open: async (e, s) => { ops.opened++; if (x.badOpen) { throw new Error("Sealed token could not be opened (wrong key)"); } return String(s).replace(/^sealed:/, ""); } }, extra || {}));
+    const deps = (extra) => portalDeps(env, p, Object.assign({ fetch, sleep: async () => {}, now: () => meta.clock || T0, notify: async (e, text) => { meta.tickets.push(text); }, open: async (e, s) => { ops.opened++; if (x.badOpen) { throw new Error("Sealed token could not be opened (wrong key)"); } return String(s).replace(/^sealed:/, ""); } }, extra || {}));
     const send = async (action, who, body, extra) => {
         const method = action === "ledger" ? "GET" : "POST";
         const headers = {}; if (who) { headers["X-Test-User"] = who; }
@@ -702,6 +710,79 @@ const convAt = (hours, extra) => [Object.assign({ id: "t_7", participants: { dat
     const f = world();
     await f.run({ targets: without("testPostId"), token_mode: "user", only: ["pages_read_user_content"], limit: 2, pace_ms: 0 });
     t("an id found by the runner in user mode is found with the user token too", [getsTo(f, /published_posts$/).length > 0, getsTo(f, /published_posts$/).every((c) => c.auth === "Bearer " + USER_TOKEN)], [true, true]);
+}
+// ============ 4h. the app wide rate limit: read the usage headers, stop before the limit, never retry a limit, one ticket per incident ================
+const MIN = 60000;
+{   // the usage headers are read on every answer and the latest percentages are kept
+    const w = world(); w.meta.appUsage = { call_count: 12, total_time: 9, total_cputime: 30 }; w.meta.bucUsage = { "3333333333333333": [{ type: "pages", call_count: 7, total_cputime: 1, total_time: 2, estimated_time_to_regain_access: 0 }] };
+    const r = await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("the usage headers are read: the highest percentage seen and the latest are in the answer, and the latest is kept in the ledger", [r.json.usage_seen.peak, r.json.usage_seen.last.percent, r.json.guard.last_seen_usage_percent, r.json.usage_seen.stop_at_percent], [{ header: "X-App-Usage", field: "total_cputime", percent: 30 }, 30, 30, 50]);
+    t("below 50 percent the run is not stopped", [r.status, r.json.usage_stop, r.json.ok], [200, null, true]);
+}
+{   // usage at or above 50 percent: stop cleanly with a normal answer
+    const w = world(); w.meta.appUsage = { call_count: 55, total_time: 3, total_cputime: 2 };
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("usage 55 percent on the first answer: a normal 200 answer (not an error), the header, the field and the percentage named, no counted call, one Meta call only", [r.status, r.json.usage_stop && r.json.usage_stop.kind, r.json.usage_stop.header, r.json.usage_stop.field, r.json.usage_stop.percent, r.json.run.counted_calls, w.meta.calls.length], [200, "usage", "X-App-Usage", "call_count", 55, 0, 1]);
+    t("it says run again later, and how", /STOPPED before the limit: Meta's X-App-Usage header says call_count is 55 percent \(the runner stops at 50\).*Run again later: the next run is accepted 10 minutes after this one ends, or at once when the usage is under 20 percent/.test(r.json.usage_stop.message), true);
+    t("a usage stop is not a failure: ok stays true and no problem is listed, and no ticket is raised", [r.json.ok, r.json.problems.length, w.meta.tickets.length], [true, 0, 0]);
+    const e = world(); e.meta.appUsage = { call_count: 10, total_time: 3, total_cputime: 2 }; e.meta.bucUsage = { "3333333333333333": [{ type: "pages", call_count: 62, total_cputime: 1, total_time: 2, estimated_time_to_regain_access: 12 }] };
+    const re = await e.run({ targets: TARGETS, pace_ms: 0 });
+    t("with Meta's estimated_time_to_regain_access the answer gives the time in US Eastern, 12 hour, and the minutes", [re.json.usage_stop.wait_minutes, /^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d\d:\d\d (AM|PM) E[SD]T$/.test(re.json.usage_stop.run_again_after_eastern), /Meta estimates access is back at .* \(estimated_time_to_regain_access 12 minutes\)/.test(re.json.usage_stop.message), re.json.usage_stop.header], [12, true, true, "X-Business-Use-Case-Usage"]);
+    const m = world(); m.meta.usageAfter = { n: 9, usage: { call_count: 70, total_time: 3, total_cputime: 2 } };
+    const rm = await m.run({ targets: TARGETS, only: ["pages_read_engagement"], pace_ms: 0 });
+    const made = m.meta.calls.length;
+    t("usage rises past 50 in the middle of a run: the run stops at that answer, no further call, a normal 200 answer", [rm.status, rm.json.usage_stop && rm.json.usage_stop.percent, made <= 11, /paused: STOPPED before the limit/.test(rm.json.run.stopped || "")], [200, 70, true, true]);
+}
+{   // the pace guard: no new run within 10 minutes of the last one unless the usage is under 20 percent
+    const w = world(); w.meta.appUsage = { call_count: 25, total_time: 3, total_cputime: 2 };
+    await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    const before = w.meta.calls.length;
+    const r = await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("usage 25 percent: a run straight after is refused with a 429 style answer that names the step, the last run's end, the usage, the rule and the time to retry; no Meta call", [r.status, r.json.step, /The last run ended at .* and the last seen usage was 25 percent \(X-App-Usage call_count\); a new run is accepted 10 minutes after the last one ends unless the usage is under 20 percent\. Retry after .* No Meta call was made\./.test(r.json.error), r.json.retry_after_seconds, w.meta.calls.length - before], [429, "pace guard", true, 600, 0]);
+    w.meta.clock = T0 + 10 * MIN + 1000;
+    const later = await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("10 minutes after the last run ended a new run is accepted", later.status, 200);
+    const low = world();   // 4 percent
+    await low.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    const lr = await low.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("usage under 20 percent: the next run may start at once", lr.status, 200);
+    const u = world(); u.meta.usageOff = true;
+    await u.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    const ur = await u.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("no usage header from Meta: the usage is not known, so the 10 minute gap applies and the answer says it is not known", [ur.status, /last seen usage was not known \(Meta sent no usage header\)/.test(ur.json.error)], [429, true]);
+    t("the hard cap: a run never makes more calls than the hard cap of 60, and max_calls above the per run limit is refused", [CALLS_MAX <= RUN_CALLS_HARD_MAX, RUN_CALLS_HARD_MAX, (await world().run({ max_calls: CALLS_MAX + 1 })).status], [true, 60, 400]);
+}
+{   // a limit answer: stop the whole run, never retry, say it is app wide and when it ends, ONE ticket per incident
+    for (const [code, msg] of [[4, null], [17, null], [32, null], [613, null], [80001, null], [1, "(#1) We will unblock your rate limit in 21 mins"]]) {
+        const w = world(); w.meta.rate = /^GET \/[0-9]+\/published_posts$/; w.meta.rateCode = code; if (msg) { w.meta.rateMessage = msg; }
+        let slept = 0;
+        const r = await w.run({ targets: TARGETS, only: ["pages_read_engagement", "read_insights"], pace_ms: 0 }, { deps: { sleep: async (ms) => { slept += ms; } } });
+        t("Meta code " + code + (msg ? " with the unblock text" : "") + ": the whole run stops (the next permission makes no call), the call is never retried, and the answer is a 200 that says so", [r.status, r.json.usage_stop && r.json.usage_stop.rate_limited, getsTo(w, /published_posts$/).length, getsTo(w, /\/insights$/).length, slept < 5000, r.json.ok], [200, true, 1, 0, true, false]);
+    }
+    const w = world(); w.meta.rate = /^GET \/app$/; w.meta.rateMessage = "(#4) Application request limit reached. We will unblock your rate limit in 21 mins"; w.meta.rateStatus = 403;
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    const txt = r.json.usage_stop.message;
+    t("the GET /app answer with Meta code 4 (the real incident): the run stops after 2 calls, the message names the step, path, HTTP status, code, says it is app wide, and gives the unblock time and minutes", [r.status, w.meta.calls.length, /STOPPED, rate limited at step "token belongs to Apex Lead Sync": GET \/app -> HTTP 403, Meta code 4: .*unblock your rate limit in 21 mins\. This limit is APP WIDE: real customers' Lead Sync, inbox and publishing share it\. No more calls were made in this run and none are retried; wait a few minutes, then run again: Meta says access returns about .* E[SD]T \(21 minutes\)/.test(txt), r.json.usage_stop.wait_minutes], [200, 2, true, 21]);
+    t("ONE ticket for the incident, saying the limit is app wide and the unblock time", [w.meta.tickets.length, /APP WIDE rate limit/.test(w.meta.tickets[0]), /Meta code 4/.test(w.meta.tickets[0]), /unblock time: about .* E[SD]T/.test(w.meta.tickets[0]), /shared with real customers' Lead Sync, inbox and publishing/.test(w.meta.tickets[0]), /One ticket per incident/.test(w.meta.tickets[0]), r.json.ticket], [1, true, true, true, true, true, "one ticket raised for this incident"]);
+    t("the incident is in the ledger and shown with its Eastern times", [r.json.guard.incident.ticket_raised, r.json.guard.incident.active, r.json.guard.incident.meta_code, !!r.json.guard.next_run_allowed_eastern], [true, true, 4, true]);
+    const before = w.meta.calls.length;
+    const again = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("a run during the incident is refused with a 429 style answer (no Meta call, no new ticket)", [again.status, again.json.step, /app wide limit is on \(Meta code 4, the limit is shared with real customers' Lead Sync, inbox and publishing\)/.test(again.json.error), w.meta.calls.length - before, w.meta.tickets.length], [429, "pace guard", true, 0, 1]);
+    w.meta.clock = T0 + 22 * MIN; w.meta.rate = null;
+    const ok = await w.run({ targets: TARGETS, only: ["pages_show_list"], limit: 2, pace_ms: 0 });
+    t("after Meta's time the runner works again and nothing stays blocked", [ok.status, ok.json.usage_stop, ok.json.ok], [200, null, true]);
+    w.meta.rate = /^GET \/app$/; w.meta.clock = T0 + 40 * MIN;
+    await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("a new incident after the first ended raises a new ticket (one per incident, not one per failed run)", w.meta.tickets.length, 2);
+    const n = world(); n.meta.rate = /^GET \/app$/;
+    const nr = await n.run({ targets: TARGETS, pace_ms: 0 });
+    t("a limit is never a server error (no 5xx, so no automatic ticket per failed run)", nr.status < 500, true);
+    t("no token and no app secret in the answer, the ticket text or the ledger", secretFree(JSON.stringify(nr.json) + n.meta.tickets.join(" ") + JSON.stringify(n.ledgerObj())), true);
+}
+{   // a limit in the middle of the scope reads or the fallback: no retry
+    const w = world(); w.meta.rate = /^GET \/debug_token$/;
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("a limit on debug_token: stop, 1 debug_token call only, the /me/permissions fallback is not tried", [r.status, r.json.usage_stop.rate_limited, getsTo(w, /debug_token$/).length, getsTo(w, /permissions$/).length, r.json.run.counted_calls], [200, true, 1, 0, 0]);
 }
 // ============ 5. static checks ============================================================================================================================
 {

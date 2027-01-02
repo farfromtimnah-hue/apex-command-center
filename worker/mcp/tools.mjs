@@ -19,6 +19,15 @@ export const AI_DRAFT_AREAS = Object.freeze(["leads", "calendar", "projects", "e
 // What an action may do: make a new record that is a draft or an entry (add),
 // or change fields of a record that the app lets an owner change (change).
 export const AI_ACTION_EFFECTS = Object.freeze(["add", "change"]);
+// BUILD A (2026-12-29): THE OUTWARD CLASS. No tool uses it yet. The effect prepare_outward means: the tool
+// prepares something a customer will see and SENDS NOTHING (the owner sends it in Apex). It is the only class
+// that says openWorldHint true. Such a tool is an action of its area (look and draft) AND names one switch of
+// its own, which must be on too.
+export const AI_OUTWARD_EFFECT = "prepare_outward";
+const OUTWARD = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+function hintsAre(hints, want) {
+    return !!hints && typeof hints === "object" && Object.keys(hints).length === 4 && Object.keys(want).every(function (k) { return hints[k] === want[k]; });
+}
 
 // What the assistant can never be granted. No tool does any of these, and a
 // definition that declares one of them stops the Worker from loading the list.
@@ -170,7 +179,7 @@ const DEFINITIONS = [
         name: "save_estimate_draft",
         title: "Build an estimate with the owner",
         area: "estimates", effects: ["change"],
-        description: "Starts or continues an estimate that Claude builds WITH the owner, one answer at a time. Send only the fields you have; a field sent replaces the saved one, and options replace the saved options whole. Give draft_id to continue a saved one. In sources, say where each value you filled without the owner came from (a public page, the price list). The answer lists what is still missing and the question to ask the owner for each. Nothing is sent to the customer; when nothing is missing, place_estimate_draft makes it a draft estimate in Apex.",
+        description: "Saves an estimate draft for the connected business, or updates a saved one when draft_id is given. A field that is sent replaces the saved value; a field that is not sent keeps it; options replace all saved options. The sources field records where each value came from. The answer returns the draft, the fields still missing and a suggested question for each. Nothing is sent to the customer.",
         inputSchema: { type: "object", properties: {
             draft_id: RECORD_ID, lead_id: RECORD_ID, job_name: TEXT(200), customer_name: TEXT(200), customer_email: TEXT(120), customer_phone: TEXT(40), customer_address: TEXT(400),
             valid_until: DAY, mode: { type: "string", enum: ["single", "tiered"] },
@@ -219,13 +228,15 @@ function deepFreeze(value) {
 // effect that is never grantable. A tool that declares no effect must be read
 // only. An ACTION declares exactly one effect of AI_ACTION_EFFECTS, has an area
 // that has a draft switch, and declares readOnlyHint false, destructiveHint
-// true when its effect is change and false when it is add, idempotentHint false and openWorldHint false. The Worker's own list is
-// built once, below.
+// true when its effect is change and false when it is add, idempotentHint false and openWorldHint false. An OUTWARD tool (Build A)
+// declares the one effect prepare_outward, the four outward hints exactly, an area with a draft switch and a switch of its own;
+// no other tool may name a switch. The Worker's own list is built once, below.
 export function mcpBuildRegistry(definitions) {
     const list = [];
     const areas = new Map();
     const schemas = new Map();
     const writes = new Set();
+    const switches = new Map();
     definitions.forEach(function (def) {
         const name = def && def.name;
         if (typeof name !== "string" || !/^[a-z][a-z_]{2,63}$/.test(name) || areas.has(name)) { throw new Error("tool registry: bad or repeated name"); }
@@ -239,7 +250,18 @@ export function mcpBuildRegistry(definitions) {
         });
         const hints = def.annotations;
         const isAction = declared.length !== 0;
-        if (isAction) {
+        const isOutward = declared.length === 1 && declared[0] === AI_OUTWARD_EFFECT;
+        let ownSwitch = null;
+        if (isOutward) {
+            if (AI_DRAFT_AREAS.indexOf(def.area) === -1) { throw new Error("tool registry: " + name + " is an outward tool in an area with no draft switch"); }
+            if (!hintsAre(hints, OUTWARD)) { throw new Error("tool registry: " + name + " is an outward tool without the outward hints"); }
+            // Its own switch: a plain name that is not the look or the draft switch of any area.
+            const taken = AI_TOOL_AREAS.concat(AI_DRAFT_AREAS.map(function (a) { return a + "_draft"; }), ["finances"]);
+            if (typeof def.switch !== "string" || !/^[a-z][a-z_]{2,63}$/.test(def.switch) || taken.indexOf(def.switch) !== -1 || def.switch.indexOf("proto") !== -1) { throw new Error("tool registry: " + name + " is an outward tool without a switch of its own"); }
+            ownSwitch = def.switch;
+        } else if (def.switch !== undefined) {
+            throw new Error("tool registry: " + name + " names a switch of its own and is not an outward tool");
+        } else if (isAction) {
             if (declared.length !== 1 || AI_ACTION_EFFECTS.indexOf(declared[0]) === -1) { throw new Error("tool registry: " + name + " declares an effect that is not an action"); }
             if (AI_DRAFT_AREAS.indexOf(def.area) === -1) { throw new Error("tool registry: " + name + " is an action in an area with no draft switch"); }
             if (!hints || hints.readOnlyHint !== false || hints.destructiveHint !== (declared[0] === "change") || hints.idempotentHint !== false || hints.openWorldHint !== false || Object.keys(hints).length !== 4) {
@@ -253,11 +275,12 @@ export function mcpBuildRegistry(definitions) {
         if (typeof def.title !== "string" || !def.title || typeof def.description !== "string" || !def.description) { throw new Error("tool registry: " + name + " has no title or description"); }
         // What tools/list returns: a copy, so no two tools share an object.
         const wire = JSON.parse(JSON.stringify({ name: name, title: def.title, description: def.description, inputSchema: schema,
-            annotations: isAction ? { readOnlyHint: false, destructiveHint: declared[0] === "change", idempotentHint: false, openWorldHint: false } : { readOnlyHint: true, destructiveHint: false } }));
+            annotations: isOutward ? OUTWARD : (isAction ? { readOnlyHint: false, destructiveHint: declared[0] === "change", idempotentHint: false, openWorldHint: false } : { readOnlyHint: true, destructiveHint: false }) }));
         list.push(wire);
         areas.set(name, def.area);
         schemas.set(name, wire.inputSchema);
         if (isAction) { writes.add(name); }
+        if (ownSwitch !== null) { switches.set(name, ownSwitch); }
     });
     deepFreeze(list);
     return Object.freeze({
@@ -266,7 +289,9 @@ export function mcpBuildRegistry(definitions) {
         areaOf: function (name) { return areas.get(name); },
         schemaOf: function (name) { return schemas.get(name); },
         // true for a draft or change action: it needs the draft switch of its area too.
-        isWrite: function (name) { return typeof name === "string" && writes.has(name); }
+        isWrite: function (name) { return typeof name === "string" && writes.has(name); },
+        // The switch of its own an outward tool needs besides the two of its area, or null (every other tool).
+        ownSwitchOf: function (name) { return typeof name === "string" && switches.has(name) ? switches.get(name) : null; }
     });
 }
 

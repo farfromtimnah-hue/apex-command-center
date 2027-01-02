@@ -15,7 +15,7 @@ const T = makeChecker();
 const ok = T.ok;
 const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
 const is401 = (r) => r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE && r.text === "";
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}' && r.headers.get("Retry-After") === "60";
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 const tok = await credential();
 async function world(plantOpts, worldOpts) {
@@ -42,7 +42,8 @@ const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peo
   // Actions build: the action log row with record ids, the estimate drafts built with the owner, three small checks.
   "logInsertWrite", "estDraftInsert", "estDraftUpdate", "estDraftOne", "estDraftsOpen", "estDraftPlaced", "estDraftFinish", "estDraftRelease", "estimateState", "leadExists", "leadMerged", "leadContact", "priceRates",
   "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
-ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of the actions build", names);
+// Build A (2026-12-29, part 1) added ONE statement on purpose: requestBack, the app id and the return address saved for a request, read before /oauth/complete writes anything.
+ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES.slice(0, 12).concat(["requestBack"], EXPECTED_NAMES.slice(12))) && EXPECTED_NAMES[11] === "requestDeny" && EXPECTED_NAMES[12] === "completeUser", "MCP_STATEMENTS holds exactly the named statements of the actions build, and requestBack of Build A after requestDeny", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.
 // Run 3 (section I) added the purge: purgeNextBusiness walks the log by its
 // primary key (client_id > ?) and businessExists names the business as clients.id = ?.
@@ -235,7 +236,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const paused = w.ns.rows("mcpb:biz_1").some((x) => x.kind === "mcp_paused:" + today());
   ok(paused, "a call that measured more than 200 rows pauses its business for the UTC day", w.ns.rows("mcpb:biz_1"));
   const next = await w.send({ body: PING, token: tok });
-  ok(next.status === 429 && next.text === '{"error":"busy"}', "that business answers BUSY from then on", next);
+  ok(next.status === 429 && next.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}', "that business answers BUSY from then on", next);
   w.d.statements.length = 0;
   // The other business reads 201 rows too in this fake database, so look at the pause rows before its call.
   ok(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)), "no other business is paused");

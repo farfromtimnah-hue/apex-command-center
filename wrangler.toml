@@ -88,6 +88,17 @@ namespace_id = "1002"
   limit  = 30
   period = 60
 
+# Phone add-on voice webhook (/api/phone/voice): 6 requests per caller per dialed number per minute, counted per Cloudflare location.
+# The key is the dialed number plus the caller (never the sender's network address: every real call comes from Twilio's own addresses).
+# namespace_id "1002" is already taken by SOCIAL_LIMITER above, so this one is "1003".
+[[ratelimits]]
+name         = "PHONE_LIMITER"
+namespace_id = "1003"
+
+  [ratelimits.simple]
+  limit  = 6
+  period = 60
+
 # Daily Claude caps (security phase A, 2026-10-26): counters for every route that
 # calls the Claude API. A SQLite backed Durable Object, NOT D1 (the D1 free quota
 # is shared by the whole account). One object per login per UTC day plus one
@@ -102,6 +113,12 @@ new_sqlite_classes = ["ClaudeBudget"]
 
 [vars]
 FIREBASE_PROJECT_ID          = "apex-command-center-4b038"
+# Phone add-on phase 1. PHONE_VOICE_ENABLED "0" makes /api/phone/voice answer a short message and write nothing. PHONE_DAILY_MINUTES_ALL is the
+# most call minutes all businesses together may use in a UTC day; PHONE_MAX_CALL_SECONDS is the longest call that counts for usage.
+# The voice webhook is signed with a NEW Worker secret named TWILIO_VOICE_SIGNING_KEY (Nicole sets it later; its value is never written here).
+PHONE_VOICE_ENABLED     = "0"
+PHONE_DAILY_MINUTES_ALL = "60"
+PHONE_MAX_CALL_SECONDS  = "300"
 # Apex connector for Claude: the kill switch. "0" means every connector route
 # answers 404. "1" since 2026-12-26: on for the test client only (the allow list in worker/index.js).
 MCP_ENABLED = "1"
@@ -135,6 +152,10 @@ BS_LANDING_URL               = "https://apex.resonateai.online/start.html"
 TWILIO_FROM_NUMBER           = ""
 TWILIO_MESSAGING_SERVICE_SID = "MGc14bc35fd5618ff4e8367767feb67a73"
 REMINDER_TEXTS_ENABLED       = "1"
+# NEVER add the connector's no outbound flag here, as a var or as a secret (the name is set in mcpActionCall in
+# worker/index.js, on the copy of the settings an assistant action gets, and nowhere else). On the Worker's own
+# settings the value "1" stops every text, push, payment and other outside call of the live app. The Worker logs
+# a loud error on every request if it finds it, and scripts/test-connector-actions.mjs fails if this file names it.
 # Pay first sign up: the one setup link text to a paid customer who has not finished. OFF: the approved texting
 # campaign covers appointment texts only. "1" turns it on (and shows the notice on the payment page).
 SETUP_TEXT_ENABLED           = ""

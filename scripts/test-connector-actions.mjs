@@ -7,7 +7,8 @@
 // network (world.outbound counts any outbound call). No production data.
 //
 //   node scripts/test-connector-actions.mjs
-import { mod, credential, makeWorld, plant, session, API, connectorBlock, makeChecker } from "./fixtures/connector-world.mjs";
+import { readFileSync } from "node:fs";
+import { mod, credential, makeWorld, makeDb, plant, session, API, ORIGIN, KEY, clock, connectorBlock, stripComments, workerSrc, makeChecker } from "./fixtures/connector-world.mjs";
 import { lead, job, price, uuid } from "./fixtures/connector-records.mjs";
 
 const T = makeChecker();
@@ -247,6 +248,8 @@ function docReady(w, biz) {
   ok(w.outbound === 0, "no outbound call");
   const s = w.W.MCP_ACTION_ENV_CUT || null;
   ok(s === null || ["TWILIO_AUTH_TOKEN", "STRIPE_SECRET_KEY", "TELEGRAM_BOT_TOKEN", "RESEND_API_KEY", "REMINDER_TEXTS_ENABLED"].every((k) => s.test(k)), "the action's env never carries a sending or charging binding");
+  // Build A: the list is handed to the tests now, so the line above can no longer pass by finding nothing.
+  ok(s instanceof RegExp, "(the cut list is there to be tested)");
 }
 
 // ---- the net: an action that reads more than a read tool may (the workerd proof found
@@ -265,6 +268,164 @@ function docReady(w, biz) {
   ok(c.code === "ok", "and the next call is answered", c.code);
   const src = connectorBlock();
   ok(/isAction \? MCP_LIMITS\.rowCaps\.toolAction\[0\] : MCP_LIMITS\.rowsPerCall\)/.test(src) && /var limit = typeof most === "number" && most > 0 \? most : MCP_LIMITS\.rowsPerCall;/.test(src), "only an action gets its own net; read tools and refresh keep rowsPerCall");
+}
+
+
+// ======================================================================
+// BUILD A (2026-12-29), part 7. ONE PLAIN FLAG walls off every outside send inside an action.
+// Before, texts were off inside an action only because the setting REMINDER_TEXTS_ENABLED matches the word REMINDER
+// of the cut list. Here the cut list is bypassed (as if every setting had an innocent name) and a calendar move of
+// a meeting the customer booked runs inside an action: nothing may be decided, held, queued or sent.
+// ======================================================================
+{
+  const sqlFile = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8").replace(/^\s*--[^\n]*$/gm, "").split(";").filter((st) => st.trim());
+  function textWorld() {
+    const d = makeDb();
+    for (const f of ["migrations/2026-11-05_booking_sms_consent.sql", "migrations/2026-11-10_meeting_texts.sql", "migrations/2026-11-10_text_queue_phone.sql", "migrations/2026-11-10_text_replies_visible.sql", "migrations/2026-11-10_gm_events_customer_language.sql"]) {
+      sqlFile(f).forEach((st) => { try { d.raw.exec(st); } catch (e) { if (!/duplicate column|already exists/i.test(String(e.message))) { throw e; } } });
+    }
+    const have = d.raw.prepare("PRAGMA table_info(clients)").all().map((x) => x.name);
+    for (const c of ["location_state", "owners_json", "phone", "whatsapp", "timezone"]) { if (have.indexOf(c) < 0) { d.raw.exec("ALTER TABLE clients ADD COLUMN " + c + " TEXT"); } }
+    // Every setting a text needs, with the real names: the test bypasses the cut list below.
+    const w = makeWorld({ d: d, env: { TWILIO_ACCOUNT_SID: "ACtest", TWILIO_API_KEY_SID: "SKtest", TWILIO_API_KEY_SECRET: "test-secret", TWILIO_FROM_NUMBER: "+15555550123",
+      REMINDER_TEXTS_ENABLED: "1", REMINDER_TEXTS_ADMIN_MEETINGS: "1", REMINDER_TEXTS_BOOKING_LINK: "1" } });
+    plant(d, Object.assign({}, LOOK, DRAFT));
+    d.raw.prepare("UPDATE clients SET phone = '8135550111', location_state = 'FL', owners = 'Pat Owner' WHERE id = 'biz_1'").run();
+    const L = lead(d, "biz_1");
+    d.raw.prepare("UPDATE gm_leads SET telefone = '4075550155' WHERE id = ?").run(L.id);
+    // A meeting the customer booked and agreed to texts for, two days ahead at 10:00 AM (the test clock is 12/07/2026, 10:00 AM Eastern).
+    d.raw.prepare("INSERT INTO gm_events (id, client_id, event_type, title, event_date, start_time, all_day, lead_id, customer_language) VALUES ('ev_booked', 'biz_1', 'visita', 'Visit', '2026-12-09', '10:00', 0, ?, 'en')").run(L.id);
+    d.raw.prepare("INSERT INTO gm_booking_requests (id, token, event_id, client_id, sms_consent_status, customer_phone) VALUES ('br_1', 'bt_1', 'ev_booked', 'biz_1', 'agreed', '4075550155')").run();
+    w.texts = [];
+    w.other = [];
+    w.fetch = async function (url, init) {
+      if (String(url).indexOf("https://api.twilio.com/") === 0) { w.texts.push(new URLSearchParams(String((init && init.body) || "")).get("Body")); return new Response(JSON.stringify({ sid: "SMtest" + w.texts.length }), { status: 201, headers: { "Content-Type": "application/json" } }); }
+      w.other.push(String(url));
+      return new Response("{}", { status: 200 });
+    };
+    w.rows = () => ({ sends: d.all("SELECT * FROM reminder_text_sends").length, queue: d.all("SELECT * FROM reminder_text_queue").length, counters: d.all("SELECT * FROM send_counters").length });
+    w.event = () => d.all("SELECT event_date, start_time, updated_by FROM gm_events WHERE id = 'ev_booked'")[0];
+    return w;
+  }
+  // Runs fn with the test's fetch in place of the real one (the fixture does it only inside send()).
+  async function withFetch(w, fn) { const real = globalThis.fetch; const log = console.log; globalThis.fetch = w.fetch; console.log = function () {}; try { return await fn(); } finally { globalThis.fetch = real; console.log = log; } }
+  const move = { event_date: "2026-12-10", start_time: "11:00" };
+
+  // THE CONTROL: the same move by the owner in Apex (no action, no flag) DOES text the customer. So the setup can really send.
+  {
+    const w = textWorld();
+    // The app's own handler, called as the owner with the Worker's own settings.
+    const req = new Request("https://apex-api.test/api/clients/biz_1/gm/events/ev_booked", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(move) });
+    w.W.AUTH_CACHE.set(req, Object.freeze({ role: "client", client_id: "biz_1", display_name: "Pat Owner", email: null, username: "owner1", login_role: "client", seller_name: null, auth_method: "password", must_change_password: false, access_ended: false }));
+    const r = await withFetch(w, () => w.W.handlePutGmEvent("biz_1", "ev_booked", req, w.env));
+    ok(r.status === 200 && w.event().event_date === "2026-12-10" && w.texts.length === 1 && /12\/10\/2026/.test(w.texts[0]) && w.rows().sends === 1, "(control) the owner moving a booked meeting in Apex sends the customer ONE change text: this setup really sends", { status: r.status, texts: w.texts, rows: w.rows() });
+  }
+  // INSIDE AN ACTION, with the cut list bypassed: the plain flag alone must hold.
+  {
+    const w = textWorld();
+    const W = w.W;
+    const cred = await mod.mcpVerify(tok1, [KEY], "a", Math.floor(clock.now / 1000));
+    const data = mod.mcpData(w.env, cred, ORIGIN, { statements: W.MCP_LIMITS.statements.toolAction, readCap: W.MCP_LIMITS.rowCaps.toolAction[0] });
+    const cut = W.MCP_ACTION_ENV_CUT;
+    let seenEnv = null;
+    const handler = async function (id, eventId, request, env) { seenEnv = env; return W.handlePutGmEvent(id, eventId, request, env); };
+    let out = null;
+    cut.test = function () { return false; };
+    try {
+      out = await withFetch(w, () => W.mcpActionCall(w.env, data, "biz_1", handler, "gm/events/ev_booked", move, ["ev_booked"], { role: "client", key: "owner1", perms: null }));
+    } finally {
+      delete cut.test;
+    }
+    ok(cut.test("TWILIO_API_KEY_SECRET") === true && cut.test("REMINDER_TEXTS_ENABLED") === true, "(the cut list is back in place after the bypass)");
+    ok(seenEnv && seenEnv.REMINDER_TEXTS_ENABLED === "1" && seenEnv.TWILIO_API_KEY_SECRET === "test-secret" && seenEnv.TWILIO_FROM_NUMBER === "+15555550123", "the cut list was bypassed: the action's settings held everything a text needs", seenEnv && Object.keys(seenEnv).filter((k) => /TWILIO|REMINDER/.test(k)));
+    ok(seenEnv && seenEnv.MCP_NO_OUTBOUND === "1", "the action's settings carry the plain flag MCP_NO_OUTBOUND = 1", seenEnv && seenEnv.MCP_NO_OUTBOUND);
+    ok(out && out.status === 200 && w.event().event_date === "2026-12-10" && w.event().start_time === "11:00" && w.event().updated_by === AI, "the calendar move itself is saved, by Claude (AI)", [out && out.status, w.event()]);
+    ok(w.texts.length === 0 && w.other.length === 0, "NOTHING is sent: no text and no other outside call", { texts: w.texts, other: w.other });
+    ok(w.rows().sends === 0 && w.rows().queue === 0 && w.rows().counters === 0, "and nothing is decided, held or queued: no row in the sent texts, the text queue or the send counters", w.rows());
+    ok(w.env.MCP_NO_OUTBOUND === undefined, "the flag exists only on the action's copy of the settings: the Worker's own settings do not carry it");
+  }
+  // EACH EXIT refuses on the flag alone, whatever else is set.
+  {
+    const w = textWorld();
+    const W = w.W;
+    const flagged = Object.assign({}, w.env, { MCP_NO_OUTBOUND: "1", STRIPE_SECRET_KEY: "sk_test_x", STRIPE_RESTRICTED_KEY: "rk_test_x", STRIPE_BILLING_SANDBOX_KEY: "sk_test_billing", ZOHO_MAIL_REFRESH_TOKEN: "x", ZOHO_CLIENT_ID: "x", ZOHO_CLIENT_SECRET: "x" });
+    w.d.raw.prepare("INSERT INTO apns_device_tokens (token, user_email) VALUES ('tok-1', 'login:owner1')").run();
+    const before = JSON.stringify(w.d.all("SELECT * FROM apns_device_tokens"));
+    const tried = await withFetch(w, async () => {
+      const got = {};
+      const guard = async (name, fn) => { try { got[name] = await fn(); } catch (e) { got[name] = "threw: " + String(e && e.message); } };
+      await guard("twilioSendSms", () => W.twilioSendSms(flagged, "+14075550155", "hello"));
+      await guard("reminderTextDispatch", () => W.reminderTextDispatch(flagged, "change", "ge:ev_booked", {}));
+      await guard("reminderTextSend", () => W.reminderTextSend(flagged, { ref: "ge:ev_booked", recipient: "lead:x", clientId: "biz_1", phone: "+14075550155", kind: "change", lang: "en", meetingAt: "2026-12-09 10:00", vars: { who: "A", name: "B", phone: "1", date: "12/09/2026", time: "10:00 AM" } }));
+      await guard("sendWebPush", () => W.sendWebPush(flagged, { endpoint: "https://push.example/x", p256dh: "x", auth: "y" }, { title: "t", body: "b" }));
+      await guard("sendApns", () => W.sendApns(flagged, { token: "tok-1", environment: "production" }, { title: "t", body: "b" }));
+      await guard("pushToUsers", () => W.pushToUsers(flagged, ["login:owner1"], { title: "t", body: "b" }));
+      await guard("stripeApi", () => W.stripeApi(flagged, "POST", "/v1/refunds", { charge: "ch_1" }));
+      await guard("stripeApiV2", () => W.stripeApiV2(flagged, "POST", "/v2/core/accounts", {}));
+      await guard("billingStripe", () => W.billingStripe(flagged, 0, "POST", "/v1/customers", { name: "x" }));
+      await guard("stripeGet", () => W.stripeGet(flagged, "charges", []));
+      await guard("apxStripePost", () => W.apxStripePost(flagged, "refunds", [["charge", "ch_1"]]));
+      await guard("getZohoMailAccessToken", () => W.getZohoMailAccessToken(flagged));
+      await guard("pollForwardedBillEmails", () => W.pollForwardedBillEmails(flagged));
+      return got;
+    });
+    ok(w.texts.length === 0 && w.other.length === 0, "with the flag set, none of the 13 exits made an outside call (texts, pushes, Stripe, mail)", { texts: w.texts, other: w.other, tried: tried });
+    ok(JSON.stringify(tried.twilioSendSms) === JSON.stringify({ ok: false, error: "off" }) && tried.reminderTextDispatch && tried.reminderTextDispatch.sent === false && tried.reminderTextDispatch.reason === "off" && tried.reminderTextSend && tried.reminderTextSend.sent === false && tried.reminderTextSend.reason === "off",
+      "the three text functions answer off", [tried.twilioSendSms, tried.reminderTextDispatch, tried.reminderTextSend]);
+    ok(tried.sendWebPush && tried.sendWebPush.ok === false && tried.sendWebPush.error === "off" && tried.sendApns && tried.sendApns.ok === false && tried.sendApns.error === "off" && tried.pushToUsers && tried.pushToUsers.sent === 0 && tried.pushToUsers.total === 0,
+      "the push functions answer off", [tried.sendWebPush, tried.sendApns, tried.pushToUsers]);
+    ok(["stripeApi", "stripeApiV2", "billingStripe", "stripeGet", "apxStripePost", "getZohoMailAccessToken"].every((n) => tried[n] === "threw: outbound is off inside an assistant action"), "every Stripe call and the mail token call refuse with the fixed words", tried);
+    ok(JSON.stringify(w.d.all("SELECT * FROM apns_device_tokens")) === before && w.rows().sends === 0 && w.rows().queue === 0 && w.rows().counters === 0, "and none of them wrote a row (no device marked, nothing queued, nothing counted)");
+    // Without the flag the same text function does send: the flag is what stopped it.
+    const sent = await withFetch(w, () => W.twilioSendSms(w.env, "+14075550155", "hello"));
+    ok(sent && sent.ok === true && w.texts.length === 1, "(control) without the flag the text function sends", sent);
+  }
+  // THE SOURCE: the flag is set after the cut, on the copy only, and each exit reads it first.
+  {
+    const block = stripComments(connectorBlock());
+    const call = block.slice(block.indexOf("async function mcpActionCall("), block.indexOf("\n}\n", block.indexOf("async function mcpActionCall(")));
+    ok(/actionEnv\.MCP_NO_OUTBOUND = "1";/.test(call) && call.indexOf('actionEnv.MCP_NO_OUTBOUND = "1";') > call.indexOf("MCP_ACTION_ENV_CUT.test(k)"), "mcpActionCall sets MCP_NO_OUTBOUND on the action's copy, after the cut (so the cut can never remove it)");
+    ok((block.match(/MCP_NO_OUTBOUND/g) || []).length === 1, "the connector sets the flag in that ONE place: its own outer code (the alert, the owner's push) never carries it");
+    ok(w0cut().test("MCP_NO_OUTBOUND") === false, "the cut list does not match the flag's own name");
+    // B1 (review 2026-12-29): the flag must never become a setting of the live Worker, and it is set in ONE place.
+    const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    ok(!/MCP_NO_OUTBOUND/.test(toml), "wrangler.toml never names MCP_NO_OUTBOUND: as a setting it would stop every text, push and Stripe call of the live app");
+    ok(/never add the connector's no outbound flag/i.test(toml), "and wrangler.toml says so in a comment, without the name");
+    const src = stripComments(readFileSync(new URL("../worker/index.js", import.meta.url), "utf8"));
+    ok((src.match(/MCP_NO_OUTBOUND\s*=[^=]/g) || []).length === 1 && /actionEnv\.MCP_NO_OUTBOUND = "1";/.test(src), "the flag is set in ONE place, on the action's own copy of the settings");
+    ok(/actionEnv\.MCP_NO_OUTBOUND = "1";\s*actionEnv\.DB = db;\s*Object\.freeze\(actionEnv\);/.test(call), "and that copy is frozen right after: nothing inside the action can write over the flag or delete it");
+    const fnBody = (name) => { const at = workerSrc.search(new RegExp("\\nasync function " + name + "\\(")); return at < 0 ? "" : workerSrc.slice(at, workerSrc.indexOf("\n}\n", at)); };
+    const EXITS = ["twilioSendSms", "reminderTextDispatch", "reminderTextSend", "sendWebPush", "sendApns", "pushToUsers", "stripeApi", "stripeApiV2", "billingStripe", "stripeGet", "apxStripePost", "getZohoMailAccessToken", "pollForwardedBillEmails", "pollForwardedBillEmailOne"];
+    for (const name of EXITS) {
+      const body = fnBody(name);
+      const first = body.slice(body.indexOf("{") + 1).replace(/^\s*(\/\/[^\n]*\n\s*)*/, "");
+      // Was `if (env && env.MCP_NO_OUTBOUND) {`: any text, even "0", counted as on (review B1, 2026-12-29). Now only the exact "1".
+      ok(/^if \(env && env\.MCP_NO_OUTBOUND === "1"\) \{ (return|throw) /.test(first), name + ": its FIRST statement refuses when the flag is exactly \"1\"", first.slice(0, 80));
+    }
+    // Every function that calls a text, push, Stripe or mail host is one of the guarded ones.
+    const HOSTS = /api\.twilio\.com|api\.stripe\.com|push\.apple\.com|mail\.zoho\.com|sub\.endpoint/;
+    const holders = [];
+    let current = "";
+    workerSrc.split("\n").forEach((line) => {
+      const m = /^(?:async )?function ([A-Za-z0-9_]+)\(/.exec(line);
+      if (m) { current = m[1]; }
+      if (/[^A-Za-z.]fetch\(/.test(line) && !/^\s*\/\//.test(line) && (HOSTS.test(line) || /fetch\(url, (init|\{)/.test(line) && /Stripe|stripe/.test(current))) { if (holders.indexOf(current) === -1) { holders.push(current); } }
+    });
+    ok(JSON.stringify(holders.slice().sort()) === JSON.stringify(["apxStripePost", "billingStripe", "pollForwardedBillEmails", "sendWebPush", "stripeApi", "stripeApiV2", "stripeGet", "twilioSendSms"]) && holders.every((n) => EXITS.indexOf(n) !== -1),
+      "the functions found holding a call to a text, push, Stripe or mail host on one line are these eight, and every one is guarded (sendApns and the second mail reader build their address on other lines: they are guarded by name above)", holders);
+    // The other way round: no OTHER function of the Worker names one of those hosts in a call it makes.
+    const named = [];
+    current = "";
+    let open = 0;
+    workerSrc.split("\n").forEach((line) => {
+      const m = /^(?:async )?function ([A-Za-z0-9_]+)\(/.exec(line);
+      if (m) { current = m[1]; open = 0; }
+      if (/[^A-Za-z.]fetch\(/.test(line) && !/^\s*\/\//.test(line)) { open = 4; }
+      if (open > 0) { open--; if (/api\.twilio\.com|api\.stripe\.com|push\.apple\.com|mail\.zoho\.com|sub\.endpoint|\/3\/device\//.test(line) && named.indexOf(current) === -1) { named.push(current); } }
+    });
+    ok(JSON.stringify(named.slice().sort()) === JSON.stringify(["apxStripePost", "pollForwardedBillEmailOne", "pollForwardedBillEmails", "sendApns", "sendWebPush", "stripeApi", "stripeApiV2", "twilioSendSms"]) && named.every((n) => EXITS.indexOf(n) !== -1), "looking three lines past each fetch( as well: every function that calls one of those hosts is on the guarded list", named);
+  }
+  function w0cut() { return makeWorld().W.MCP_ACTION_ENV_CUT; }
 }
 
 // ---- the owner's save: a draft switch never stands alone

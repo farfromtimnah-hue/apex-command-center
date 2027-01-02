@@ -1,0 +1,83 @@
+/* Apex phone add-on, phase 1: the Calls screen, the call sheet and the Phone settings (phone.html, framed by the client portal).
+   Copies the Today view of the pipeline (lead-views.css: lv-group-head, lv-list, lv-row, lv-row-main, lv-row-name, lv-row-why, lv-days, lv-tabs, lv-tab,
+   lv-btn, lv-btn-two, lv-empty, lv-count, lv-link, lv-quiet) and the white cards of bs.css (content-card). Tokens only (--surface, --ink, --label, --label2,
+   --fill, --track, --border, --rc, --red) and white; no color, font or size of its own beyond what the copied screens already use.
+   Every rule is under html.portal-ui, the same scope the copied files use. */
+
+html.portal-ui body { margin: 0; background: var(--surface); color: var(--label); font-family: 'Inter', sans-serif; min-height: 0; }
+html.portal-ui body.lang-pt .show-en { display: none; }
+html.portal-ui body.lang-en .show-pt { display: none; }
+html.portal-ui .ph-wrap { width: 100%; max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; box-sizing: border-box; }
+html.portal-ui .ph-wrap [hidden] { display: none !important; }
+html.portal-ui .ph-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+html.portal-ui .ph-logo { width: 32px; height: 32px; object-fit: contain; flex: none; }
+html.portal-ui .ph-title { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 700; }
+html.portal-ui .ph-search { width: 100%; min-height: 46px; margin: 0 0 10px; padding: 0 14px; box-sizing: border-box; }
+html.portal-ui .ph-group { margin: 0 0 16px; }
+html.portal-ui .ph-group .content-card { padding: 4px 16px; }
+html.portal-ui .ph-group .lv-row { padding: 12px 0; }
+html.portal-ui .ph-rowtimes { grid-column: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 13px; color: var(--label2); }
+html.portal-ui .ph-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+html.portal-ui .ph-badge { display: inline-block; padding: 3px 9px; border-radius: 12px; background: var(--fill); color: var(--label); font-size: 12px; font-weight: 600; }
+html.portal-ui .ph-more { margin-top: 8px; }
+html.portal-ui .ph-note { margin: 8px 0 0; font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+html.portal-ui .ph-error { background: #fff; border-radius: var(--rc); padding: 16px; }
+html.portal-ui .ph-error p { margin: 0 0 8px; }
+html.portal-ui .ph-detail-line { margin: 4px 0 0; font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+
+/* The call sheet: a white card over a dimmed page, closed by its own button. */
+html.portal-ui .ph-sheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, .32); }
+html.portal-ui .ph-sheet-card { width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; box-sizing: border-box; padding: 20px; background: var(--surface); border-radius: 28px 28px 0 0; }
+html.portal-ui .ph-sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+html.portal-ui .ph-sheet-title { margin: 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+html.portal-ui .ph-close { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: #fff; color: var(--label); font: inherit; font-size: 20px; cursor: pointer; }
+html.portal-ui .ph-block { margin: 0 0 12px; padding: 14px 16px; background: #fff; border-radius: var(--rc); }
+html.portal-ui .ph-block h3 { margin: 0 0 4px; font-size: 13px; font-weight: 400; color: var(--label2); }
+html.portal-ui .ph-block p { margin: 0; font-size: 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+html.portal-ui .ph-actions { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
+html.portal-ui .ph-actions .lv-btn { width: 100%; text-decoration: none; box-sizing: border-box; }
+html.portal-ui .ph-quiet { display: flex; gap: 16px; justify-content: center; margin-top: 8px; }
+html.portal-ui .ph-said { width: 100%; min-height: 120px; box-sizing: border-box; padding: 12px 14px; resize: vertical; }
+
+/* Settings rows: the same white rows and .5px dividers as the call list. */
+html.portal-ui .ph-settings .content-card { padding: 4px 16px; }
+html.portal-ui .ph-srow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 10px 0; border-bottom: .5px solid var(--border); }
+html.portal-ui .ph-srow:last-child { border-bottom: 0; }
+html.portal-ui .ph-srow-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+html.portal-ui .ph-srow-name { font-size: 16px; font-weight: 500; }
+html.portal-ui .ph-srow-sub { font-size: 13px; color: var(--label2); overflow-wrap: anywhere; }
+html.portal-ui .ph-srow-val { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; font-size: 16px; }
+html.portal-ui .ph-seg { display: flex; gap: 2px; padding: 2px; border-radius: 22px; background: var(--track); }
+html.portal-ui .ph-seg button { min-height: 40px; min-width: 64px; padding: 4px 12px; border: 0; border-radius: 20px; background: transparent; color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+html.portal-ui .ph-seg button.ph-on { background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .1); }
+html.portal-ui .ph-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+html.portal-ui .ph-tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 14px; background: var(--fill); font-size: 13px; font-weight: 600; }
+html.portal-ui .ph-tag button { border: 0; background: none; padding: 0 2px; min-width: 24px; min-height: 24px; font: inherit; color: var(--label2); cursor: pointer; }
+html.portal-ui .ph-bar { height: 8px; margin-top: 6px; border-radius: 4px; background: var(--track); overflow: hidden; }
+html.portal-ui .ph-bar > span { display: block; height: 100%; background: var(--ink); }
+html.portal-ui .ph-field { min-height: 46px; padding: 0 12px; box-sizing: border-box; max-width: 100%; }
+html.portal-ui .ph-msg { margin: 8px 0 0; font-size: 13px; color: var(--label2); }
+html.portal-ui .ph-msg.ph-bad { color: var(--red); }
+
+/* Used-minutes bar: the width steps in 5 percent (no inline style). */
+html.portal-ui .ph-bar > span.ph-w0 { width: 0%; }
+html.portal-ui .ph-bar > span.ph-w5 { width: 5%; }
+html.portal-ui .ph-bar > span.ph-w10 { width: 10%; }
+html.portal-ui .ph-bar > span.ph-w15 { width: 15%; }
+html.portal-ui .ph-bar > span.ph-w20 { width: 20%; }
+html.portal-ui .ph-bar > span.ph-w25 { width: 25%; }
+html.portal-ui .ph-bar > span.ph-w30 { width: 30%; }
+html.portal-ui .ph-bar > span.ph-w35 { width: 35%; }
+html.portal-ui .ph-bar > span.ph-w40 { width: 40%; }
+html.portal-ui .ph-bar > span.ph-w45 { width: 45%; }
+html.portal-ui .ph-bar > span.ph-w50 { width: 50%; }
+html.portal-ui .ph-bar > span.ph-w55 { width: 55%; }
+html.portal-ui .ph-bar > span.ph-w60 { width: 60%; }
+html.portal-ui .ph-bar > span.ph-w65 { width: 65%; }
+html.portal-ui .ph-bar > span.ph-w70 { width: 70%; }
+html.portal-ui .ph-bar > span.ph-w75 { width: 75%; }
+html.portal-ui .ph-bar > span.ph-w80 { width: 80%; }
+html.portal-ui .ph-bar > span.ph-w85 { width: 85%; }
+html.portal-ui .ph-bar > span.ph-w90 { width: 90%; }
+html.portal-ui .ph-bar > span.ph-w95 { width: 95%; }
+html.portal-ui .ph-bar > span.ph-w100 { width: 100%; }

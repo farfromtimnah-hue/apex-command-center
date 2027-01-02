@@ -36,7 +36,7 @@ const B = { businessOf: () => "bizB" };
             { connection_id: "apex-instagram-pt", format: "ig_reel", caption: "PT principal", media_ids: [pt.id], alt_texts: [""] },
             { connection_id: "apex-facebook-pt", format: "fb_reel", caption: "PT principal", media_ids: [pt.id], alt_texts: [""] }
         ],
-        youtube: [{ language: "en", title: "How to quote a job", description: "EN description" }, { language: "pt", title: "Como orçar um serviço", description: "Descrição" }]
+        youtube: [{ made_for_kids: false, language: "en", title: "How to quote a job", description: "EN description" }, { made_for_kids: false, language: "pt", title: "Como orçar um serviço", description: "Descrição" }]
     };
     const c = await call(env, "create", { body });
     t("A one create saves four items (two languages) and two YouTube videos", [c.status, c.json.items.length, c.json.youtube.length], [200, 4, 2]);
@@ -144,7 +144,7 @@ if (NP) {
     const media = (id, kind) => ({ id, kind: kind || "image" });
     const acc = ACCOUNTS.map((a) => ({ id: a.id, network: a.network, language: a.language, name: a.name }));
     const yt = [{ id: "apex-youtube-en", language: "en" }, { id: "apex-youtube-pt", language: "pt" }];
-    const lang = (o) => Object.assign({ files: [], chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", type: "" }, o || {});
+    const lang = (o) => Object.assign({ files: [], chans: { ig: false, fb: false, yt: false }, main: "", over: {}, ytTitle: "", ytKids: false, type: "" }, o || {});
     const form = (en, pt, o) => Object.assign({ langs: { en: lang(en), pt: lang(pt) }, date: "2026-12-30", time: "09:00", accounts: acc, ytAccounts: yt }, o || {});
     const all3 = { ig: true, fb: true, yt: true };
     const run = (f, forSchedule) => NP.plan(f, NOW, forSchedule !== false);
@@ -188,6 +188,15 @@ if (NP) {
     t("B the video carries who can see it and the AI mark, and its file", [r.body.youtube[0].privacy, r.body.youtube[0].synthetic, r.body.youtube[0].media_ids], ["public", true, ["a"]]);
     r = run(form({ files: [media("a", "video")], chans: { ig: false, fb: false, yt: true }, main: "x", type: "reel", ytTitle: "T" }, {}));
     t("B the default is public and no AI mark (never silently unlisted)", [r.body.youtube[0].privacy, r.body.youtube[0].synthetic], ["public", false]);
+    // Made for kids (2027-01-02): a required Yes or No with NO default. Scheduling refuses a video with no answer, in words; a draft may wait.
+    const kidsForm = (k) => form({ files: [media("a", "video")], chans: { ig: false, fb: false, yt: true }, main: "x", type: "reel", ytTitle: "T", ytKids: k }, {});
+    r = NP.plan(kidsForm(null), NOW, true);
+    t("B made for kids not answered: scheduling is refused and the words name the field and the language", [r.ok, codes(r), /Made for kids/.test(r.errors[0].en), /English/.test(r.errors[0].en), /Feito para crianças/.test(r.errors[0].pt)], [false, ["yt_kids"], true, true, true]);
+    t("B made for kids not answered: a draft can still be saved, and the body carries null (no guessed answer)", [NP.plan(kidsForm(null), NOW, false).ok, NP.plan(kidsForm(null), NOW, false).body.youtube[0].made_for_kids], [true, null]);
+    t("B made for kids left out entirely is the same as not answered", codes(NP.plan(kidsForm(undefined), NOW, true)), ["yt_kids"]);
+    t("B a text that is not a real Yes or No (the word 'no', a 0) is not an answer", [codes(NP.plan(kidsForm("no"), NOW, true)), codes(NP.plan(kidsForm(0), NOW, true))], [["yt_kids"], ["yt_kids"]]);
+    r = NP.plan(kidsForm(true), NOW, true);
+    t("B Yes is sent as true and No as false", [r.ok, r.body.youtube[0].made_for_kids, NP.plan(kidsForm(false), NOW, true).body.youtube[0].made_for_kids], [true, true, false]);
     r = run(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, ), true);
     r = NP.plan(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, { date: "2026-12-29", time: "15:50" }), NOW, true);
     t("B scheduling a time under 10 minutes ahead is refused, drafts may keep any time", [codes(r), NP.plan(form({ files: [media("a")], chans: { ig: true, fb: false, yt: false }, main: "x", type: "tip" }, {}, { date: "2026-12-29", time: "15:50" }), NOW, false).ok], [["too_soon"], true]);
@@ -361,11 +370,17 @@ const draftBtn = (h) => h.byText("Save as draft", sheet(h))[0];
     await h.click(scheduleBtn(h));
     t("C YouTube without a title is refused in words", [store.created.length, /Write the YouTube title/.test(h.text(sheet(h)))], [0, true]);
     h.type(lbox(h, "en").querySelector(".np-yt-title"), "How to send an invoice");
+    // Made for kids: the control starts on its blank option, and Schedule refuses, in words, until a person chooses.
+    const kidsSel = lbox(h, "en").querySelector(".np-yt-kids");
+    t("C the Made for kids control is there with a blank first option selected (nothing looks chosen) and Yes and No", [!!kidsSel, kidsSel.value, kidsSel.children.map((o) => o.value)], [true, "", ["", "no", "yes"]]);
+    await h.click(scheduleBtn(h));
+    t("C Schedule without the Made for kids answer is refused in words and sends nothing", [store.created.length, h.scheduleCalls().length, /Made for kids/.test(h.text(sheet(h)))], [0, 0, true]);
+    kidsSel.value = "no"; h.fire(kidsSel, "change");
     await h.click(scheduleBtn(h));
     t("C with every language that has channels holding a file, Schedule creates once and then asks to schedule that group once", [store.created.length, h.scheduleCalls().length, h.scheduleCalls()[0] && h.scheduleCalls()[0].body.group_id, h.scheduleCalls()[0] && /^click:Schedule/.test(h.scheduleCalls()[0].gesture)], [1, 1, "g-new", true]);
     const body = store.created[0];
     t("C the body has the two English posts with the file, the main words and the slot time", [body.items.map((i) => [i.connection_id, i.format, i.media_ids, i.caption]), body.scheduled_local], [[["apex-instagram-en", "ig_reel", ["mEV"], "English words"], ["apex-facebook-en", "fb_reel", ["mEV"], "English words"]], "2026-12-30 09:00"]);
-    t("C and the YouTube video with the title the person wrote, its file, the default privacy (public) and no AI mark", body.youtube, [{ language: "en", title: "How to send an invoice", description: "English words", media_ids: ["mEV"], privacy: "public", synthetic: false }]);
+    t("C and the YouTube video with the title the person wrote, its file, the default privacy (public), no AI mark and the Made for kids answer the person chose (No)", body.youtube, [{ language: "en", title: "How to send an invoice", description: "English words", media_ids: ["mEV"], privacy: "public", synthetic: false, made_for_kids: false }]);
     t("C the window closed after scheduling", h.doc.byId.sheet.hidden, true);
 }
 {

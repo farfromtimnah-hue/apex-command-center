@@ -203,7 +203,8 @@ async function doorWorld(o) {
 }
 const untouched = (w) => w.ns.calls.length === 0 && w.d.statements.length === 0;
 const is404 = (r) => r.status === 404 && r.text === "" && r.headers.get("WWW-Authenticate") === null;
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const isToolFailed = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"A tool of Apex stopped with an error. Check the record in Apex before asking again, then try again."}' && r.headers.get("Retry-After") === "60";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
 
 // ---- step 1: the settings. Off means a plain 404, even with a good credential.
 const offCases = [
@@ -367,12 +368,12 @@ for (const [label, env] of offCases) {
   let leadRuns = 0;
   H.get_lead = async () => { leadRuns++; return { secret: "must never be seen" }; };
   let r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {} } }, token: good });
-  ok(isUnavailable(r), "a planted tool handler that throws: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  ok(isToolFailed(r), "a planted tool handler that throws: UNAVAILABLE (429)", { status: r.status, text: r.text });
   r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_leads_needing_attention", arguments: {} } }, token: good });
-  ok(isUnavailable(r), "a planted tool handler that rejects later: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  ok(isToolFailed(r), "a planted tool handler that rejects later: UNAVAILABLE (429)", { status: r.status, text: r.text });
   const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
   r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_price_list", arguments: {}, _meta: META } }, token: good, headers: { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": "list_price_list" } });
-  ok(isUnavailable(r), "the same under protocol 2026-07-28: UNAVAILABLE (429)", { status: r.status, text: r.text });
+  ok(isToolFailed(r), "the same under protocol 2026-07-28: UNAVAILABLE (429)", { status: r.status, text: r.text });
   // get_lead is planted and called: arguments its schema refuses never reach the handler.
   for (const [label, args] of [["no id", {}], ["an unknown argument", { id: "lead-1", extra: 1 }], ["an id that is not text", { id: 5 }]]) {
     r = await w.send({ body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_lead", arguments: args } }, token: good });
@@ -388,7 +389,7 @@ for (const [label, env] of offCases) {
   const statusOf = (x) => safe(x).status;
   ok(statusOf(new Response("boom", { status: 500 })) === 429 && statusOf(new Response("boom", { status: 503 })) === 429 && statusOf(new Response("x", { status: 599 })) === 429, "an answer of 500 or more is discarded: 429");
   ok(statusOf(undefined) === 429 && statusOf(null) === 429 && statusOf({ status: "200" }) === 429 && statusOf({}) === 429, "a missing or misshapen answer is discarded: 429");
-  ok(await safe(new Response("stack trace here", { status: 500 })).text() === '{"error":"unavailable"}', "the discarded answer's body is not passed on");
+  ok(await safe(new Response("stack trace here", { status: 500 })).text() === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}', "the discarded answer's body is not passed on");
   ok(statusOf(new Response("{}", { status: 200 })) === 200 && statusOf(new Response(null, { status: 202 })) === 202 && statusOf(new Response("{}", { status: 404 })) === 404, "200, 202 and 404 pass through");
   ok(statusOf(new Response("{}", { status: 406 })) === 400 && statusOf(new Response("{}", { status: 415 })) === 400 && statusOf(new Response(null, { status: 499 })) === 400, "any other refusal of the protocol library becomes 400");
   ok(safe(new Response("{}", { status: 200, headers: { "Mcp-Session-Id": "x", "Set-Cookie": "a=b" } })).headers.get("Mcp-Session-Id") === null, "no session id and no cookie ever leaves");
@@ -410,7 +411,7 @@ for (const [label, env] of offCases) {
   const from = w.W.mcpProtocolAnswer;
   ok(typeof from === "function", "mcpProtocolAnswer exists");
   if (typeof from === "function") {
-    const isUn = async (x) => { const a = from(x); return a.status === 429 && (await a.text()) === '{"error":"unavailable"}'; };
+    const isUn = async (x) => { const a = from(x); return a.status === 429 && (await a.text()) === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}'; };
     ok(await isUn(new Response("<html>", { status: 200, headers: { "Content-Type": "text/html" } })), "a protocol answer that is not application/json is UNAVAILABLE");
     ok(await isUn(new Response("data: x", { status: 200, headers: { "Content-Type": "text/event-stream" } })), "an event stream from the protocol handler is UNAVAILABLE");
     ok(await isUn(new Response("{}", { status: 200 })), "a protocol answer with no JSON Content-Type is UNAVAILABLE");
@@ -450,7 +451,7 @@ for (const [label, env] of offCases) {
   const w3 = await doorWorld();
   w3.ns.state("mcpb:biz_1").db.prepare("INSERT INTO mcp_counts (kind, n) VALUES (?, 20)").run("mcp_min:" + new Date(clock.now).toISOString().slice(0, 16));
   r = await w3.send({ body: { jsonrpc: "2.0", id: 1, method: "server/discover" }, token: good });
-  ok(r.status === 429 && r.text === '{"error":"busy"}' && r.headers.get("Retry-After") === "60", "server/discover of a business over its burst: BUSY", { status: r.status, text: r.text });
+  ok(r.status === 429 && r.text === '{"error":"busy","message":"Too many requests were sent in a short time. Wait a minute and try again."}' && r.headers.get("Retry-After") === "60", "server/discover of a business over its burst: BUSY", { status: r.status, text: r.text });
 }
 
 // ---- the Worker's REAL entry (default.fetch) with a database and a counter that both throw

@@ -1,0 +1,16 @@
+-- Apex Post Scheduler: YouTube "Made for kids" answer per video (2027-01-02). ADDITIVE ONLY: one new column, no default.
+--
+-- Why: YouTube asks, for every video, "Is this video made for kids?" (a legal statement under the US children's privacy law).
+-- Until now Apex sent "No" on every upload and the owner could not change it. The owner now answers Yes or No for each video.
+--   made_for_kids  NULL = NOT ANSWERED (every video that existed before this migration, and every draft never answered)
+--                  1    = Yes, made for kids
+--                  0    = No, not made for kids
+-- NULL is deliberate: there is no default. The Worker refuses to schedule a NULL video (it says which video and what to do) and the
+-- publisher holds a scheduled NULL video with the same plain message; it is never uploaded with a guessed answer.
+--
+-- NOT applied by any build. APPLY THIS BEFORE THE WORKER THAT READS IT IS DEPLOYED (until then nobody can save an answer, so no
+-- YouTube video can be scheduled; everything already published is untouched). Apply only after Nicole says yes:
+--   CLOUDFLARE_ACCOUNT_ID=b52dcd8983e33e42355f98649193e20c npx wrangler d1 execute apex-command-center --remote --file migrations/2027-01-02_youtube_made_for_kids.sql
+-- Do not run wrangler login. Run it ONCE: a second run fails with "duplicate column name" and changes nothing.
+-- Run migrations/social_youtube_posting.sql first (it makes sched_youtube_post).
+ALTER TABLE sched_youtube_post ADD COLUMN made_for_kids INTEGER;

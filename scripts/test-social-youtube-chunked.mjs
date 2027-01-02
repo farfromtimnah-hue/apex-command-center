@@ -104,7 +104,7 @@ async function setup(bytes, o) {
     const media = one(env, "SELECT * FROM social_media WHERE id = ?", small.id);
     let mediaBytes = x.rowBytes || bytes;
     if (bytes > 100000) { env.raw.prepare("UPDATE social_media SET bytes = ? WHERE id = ?").run(mediaBytes, small.id); env.putVirtual(media.r2_key, x.r2Bytes || bytes); }
-    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "How to quote a job", description: "Quote it right.", media_ids: [small.id], privacy: x.privacy || "private" }] } });
+    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: "en", title: "How to quote a job", description: "Quote it right.", media_ids: [small.id], privacy: x.privacy || "private" }] } });
     if (created.status !== 200) { throw new Error("create failed " + JSON.stringify(created.json)); }
     const id = created.json.youtube[0].id;
     const sch = await call(env, "schedule", { body: { item_id: id } });
@@ -276,7 +276,7 @@ for (const size of [49375835, 63147105, CHUNK_BYTES]) {
     const env = envYt(), g = google(); notes.length = 0;
     await enable(env, "apex-youtube-en");
     const up = await upload(env, mp4Bytes(9000));
-    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "How to quote a job", description: "x", media_ids: [up.id], privacy: "private" }] } });
+    const created = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: "en", title: "How to quote a job", description: "x", media_ids: [up.id], privacy: "private" }] } });
     const id = created.json.youtube[0].id;
     await call(env, "schedule", { body: { item_id: id } });
     const key = one(env, "SELECT r2_key FROM social_media WHERE id = ?", up.id).r2_key;

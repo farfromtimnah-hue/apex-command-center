@@ -151,7 +151,7 @@ const SLOT = T0 + 2 * HOUR;
 async function clientVideo(env, g, who, o) {
     const x = o || {};
     const vid = x.media || (await clientUpload(env, g, mp4Bytes(9000), who)).id;
-    const created = await portal(env, g, who || "client:test", "POST", "/api/portal/social/posts", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: x.language || "en", title: "How we work", description: "Our first video.", media_ids: [vid] }] } });
+    const created = await portal(env, g, who || "client:test", "POST", "/api/portal/social/posts", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: x.language || "en", title: "How we work", description: "Our first video.", media_ids: [vid] }] } });
     if (created.status !== 200) { return { error: created }; }
     seen.push(created.text);
     const id = created.json.youtube[0].id;
@@ -713,7 +713,7 @@ async function fullBusiness(env, g, who, business, tokens) {
         // an Apex video at the same time
         await enable(env, "apex-youtube-en");
         const apexVid = (await upload(env, mp4Bytes(9000))).id;
-        const apexMade = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "Apex video", description: "x", media_ids: [apexVid] }] } });
+        const apexMade = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: "en", title: "Apex video", description: "x", media_ids: [apexVid] }] } });
         const apexId = apexMade.json.youtube[0].id;
         await call(env, "schedule", { body: { item_id: apexId } });
         g.alerts.length = 0; g.pushes.length = 0;
@@ -732,7 +732,7 @@ async function fullBusiness(env, g, who, business, tokens) {
         t("the approver rule is ONE function (the tick's), handed to the YouTube publisher: no second copy of the role list there", [typeof approverOk, /STAFF_ROLES|isHumanApprover/.test(read("worker/social-youtube-publish.mjs")), /approverOk \}\)/.test(read("worker/social-publish-tick.mjs")), await approverOk(env, { business_id: CLIENT, approved_by: "client:tester" }), await approverOk(env, { business_id: CLIENT, approved_by: "client:bowner" }), await approverOk(env, { business_id: "apex", approved_by: "client:tester" }), await approverOk(env, { business_id: "apex", approved_by: "nicole@x.test" })], ["function", false, true, true, false, false, true]);
         // an Apex item approved by a client login is held too (the reverse)
         const apexVid2 = (await upload(env, mp4Bytes(9000))).id;
-        const made2 = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ language: "en", title: "Apex two", description: "x", media_ids: [apexVid2] }] } });
+        const made2 = await call(env, "create", { body: { title: "yt", scheduled_local: localOf(SLOT), items: [], youtube: [{ made_for_kids: false, language: "en", title: "Apex two", description: "x", media_ids: [apexVid2] }] } });
         await call(env, "schedule", { body: { item_id: made2.json.youtube[0].id } });
         env.raw.prepare("UPDATE sched_item SET approved_by = 'client:tester' WHERE id = ?").run(made2.json.youtube[0].id);
         await socialPublishTick(env, SLOT + 3 * MIN, tickDeps(g));

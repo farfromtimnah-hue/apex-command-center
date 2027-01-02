@@ -477,6 +477,10 @@ export async function handleStatus(request, env, deps) {
     ctx.log("phone status signature check failed: " + sig.reason + "; " + sigLogDetail(request, raw, request.headers.get("X-Twilio-Signature") || "") + " (0 database calls made)");
     return plainResponse("Forbidden: voice signature check failed: " + sig.reason + ".", 403);
   }
+  if (String(env.PHONE_VOICE_ENABLED || "") !== "1") {
+    ctx.log("phone status ignored: PHONE_VOICE_ENABLED is not 1 (0 database calls made, 0 rows written)");
+    return plainResponse("Ignored: phone voice is off (0 database calls made, 0 rows written).", 200);
+  }
   const form = parseTwilioForm(raw);
   const final = FINAL[String(form.CallStatus || "").toLowerCase()];
   if (!final) {
@@ -809,6 +813,7 @@ export async function apiSettingsPut(ctx, body) {
   let cur = null;
   try { cur = await ctx.db.prepare("SELECT * FROM phone_settings WHERE client_id = ?").bind(ctx.clientId).first(); }
   catch (e) { ctx.log("phone d1_settings_read failed: " + shortErr(e)); return fail(500, route + " failed at d1_settings_read: " + shortErr(e) + " (0 settings rows changed)."); }
+  if (cur && !Number(cur.addon_on)) { return fail(403, route + ": the phone add-on is off for this business, so 0 settings rows were changed."); }
   if (!cur) { return fail(404, route + ": 0 settings rows exist for this business. Ask Apex to turn the phone add-on on (0 settings rows changed)."); }
   const sets = [], binds = [], bad = (m) => fail(400, route + ": " + m + " (0 settings rows changed).");
   const bool = (name) => { const v = body[name]; if (v !== 0 && v !== 1 && v !== true && v !== false) { return false; } sets.push(name + " = ?"); binds.push(v === true ? 1 : v === false ? 0 : v); return true; };

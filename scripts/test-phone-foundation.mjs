@@ -493,7 +493,11 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
     raw.prepare("UPDATE phone_numbers SET role = 'business' WHERE client_id = 'biz-a'").run();
     await bad("a test number list on a business number", { allowlist: ["+14075550142"] }, "test number only");
     raw.prepare("DELETE FROM phone_settings WHERE client_id = 'biz-a'").run();
-    const none = await put({ answering_on: 1 });
+    raw.prepare("INSERT INTO phone_settings (client_id, addon_on) VALUES ('biz-a', 0)").run();
+    const offPut = await put({ answering_on: 1 });
+    t("L settings put with addon_on 0 is refused 403, names the add-on and says 0 rows changed", [offPut.status, offPut.body.error.indexOf("add-on is off") !== -1, offPut.body.error.indexOf("0 settings rows") !== -1, db.q("SELECT answering_on FROM phone_settings WHERE client_id = 'biz-a'")[0].answering_on], [403, true, true, 1]);
+    raw.prepare("DELETE FROM phone_settings WHERE client_id = 'biz-a'").run();
+      const none = await put({ answering_on: 1 });
     t("L settings put with no settings row changes nothing and says 0 rows exist", [none.status, none.body.error.indexOf("0 settings rows exist") !== -1, db.q("SELECT COUNT(*) AS c FROM phone_settings WHERE client_id = 'biz-a'")[0].c], [404, true, 0]);
     const gs = await api(U.ownerA, "GET", "/api/phone/settings");
     t("L settings get with no settings row says 0 rows exist (never a silent empty answer)", [gs.body.addon_on, gs.body.message.indexOf("0 settings rows exist") !== -1], [0, true]);
@@ -632,6 +636,10 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   t("OFF ... with zero database reads or writes and no call row", [w.db.stats.reads - s0.reads, w.db.stats.writes - s0.writes, calls(w)], [0, 0, 0]);
   const un = await w.call(2, MARIA, null, { noSig: true });
   t("OFF an unsigned request is still 403", un.status, 403);
+  await w.call(1, MARIA, null, null);
+  const sv = Object.assign({}, w.db.stats);
+  const stSigned = await w.status(1, "completed", 10);
+  t("OFF a SIGNED status callback touches nothing: 200, says voice is off, 0 database calls", [stSigned.status, stSigned.text.indexOf("voice is off") !== -1, w.db.stats.reads - sv.reads, w.db.stats.writes - sv.writes], [200, true, 0, 0]);
   const st = await w.status(99, "completed", 10);
   t("OFF the status route ignores a call it does not know and writes nothing", [st.status, st.text.indexOf("0 rows") !== -1, w.db.stats.writes - s0.writes], [200, true, 0]);
   const live = world(); delete live.env.PHONE_VOICE_ENABLED;

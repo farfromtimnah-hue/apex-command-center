@@ -33,7 +33,9 @@ export function loadWorker() {
       // Its own stage 3 module, folded in the same way, one scope further in.
       .replace(/^import \{([^}]*)\} from "\.\/social-youtube\.mjs";$/m, function (m3, yt) {
         // social-youtube.mjs imports the one upload permission from its own small file (social-youtube-scopes.mjs): folded in one scope further in.
-        const ytSrc = readFileSync(new URL("worker/social-youtube.mjs", root), "utf8").replace(/^export /gm, "").replace(/^import \{([^}]*)\} from "\.\/social-youtube-scopes\.mjs";$/m, function (m4, sc) {
+        const ytSrc = readFileSync(new URL("worker/social-youtube.mjs", root), "utf8").replace(/^export /gm, "").replace(/^import \{([^}]*)\} from "\.\/social-youtube-erase\.mjs";$/m, function (m6, er) {
+          return "var {" + er + "} = (function () {\n" + readFileSync(new URL("worker/social-youtube-erase.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + er + "};\n})();";
+        }).replace(/^import \{([^}]*)\} from "\.\/social-youtube-scopes\.mjs";$/m, function (m4, sc) {
           return "var {" + sc + "} = (function () {\n" + readFileSync(new URL("worker/social-youtube-scopes.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + sc + "};\n})();";
         });
         return "var {" + yt + "} = (function () {\n" + ytSrc + "\nreturn {" + yt + "};\n})();";
@@ -89,7 +91,7 @@ export function loadWorker() {
   if (schedWanted.length) {
     let parts = "";
     const exportsOf = [];
-    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-youtube-scopes.mjs", "social-youtube.mjs", "social-youtube-publish.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
+    for (const f of ["social-meta.mjs", "social-publish.mjs", "social-media.mjs", "social-business.mjs", "social-youtube-scopes.mjs", "social-youtube-erase.mjs", "social-youtube.mjs", "social-youtube-publish.mjs", "social-posts-routes.mjs", "social-publish-tick.mjs"]) {
       let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
       const names = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
       text = text.replace(/^export /gm, "");
@@ -103,7 +105,7 @@ export function loadWorker() {
   src = src.replace(/^import \{([^}]*)\} from "\.\/social-youtube-connect\.mjs";$/m, function (m, names) {
     const pick = names.split(",").map(function (x) { return x.trim(); }).filter(Boolean).map(function (x) { const a = x.split(/\s+as\s+/); return { from: a[0], to: a[1] || a[0] }; });
     let parts = "";
-    for (const f of ["social-youtube-scopes.mjs", "social-youtube.mjs", "social-business.mjs", "social-publish.mjs", "social-youtube-connect.mjs"]) {
+    for (const f of ["social-youtube-scopes.mjs", "social-youtube-erase.mjs", "social-youtube.mjs", "social-business.mjs", "social-publish.mjs", "social-youtube-connect.mjs"]) {
       let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
       const ex = [...text.matchAll(/^export (?:async function|function|const|let|var) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
       text = text.replace(/^export /gm, "");

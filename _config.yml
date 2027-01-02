@@ -4,6 +4,7 @@ include: [".well-known"]
 # default list, so that list is repeated here.
 exclude:
   - help/guides.json
+  - help/media-manifest.json
   - Gemfile
   - Gemfile.lock
   - node_modules

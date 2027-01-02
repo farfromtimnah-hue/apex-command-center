@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import { build, req } from "./fixtures/d1-shim.mjs";
+import { checkCoverage, verifyLocal, loadManifest } from "./help-media-manifest-lib.mjs";
 
 const require = createRequire(import.meta.url);
 const root = new URL("../", import.meta.url);
@@ -77,8 +78,19 @@ ok(core.validateGuides(REAL).length === 0, "(f) the real shipped help/guides.jso
 ok(REAL.version === 1 && REAL.guides.length >= 1, "(f) the shipped file has guides");
 { const seen = {}; let dup = 0; REAL.guides.forEach((g) => g.buttons.forEach((b) => b.labels.pt.concat(b.labels.en).forEach((l) => { const k = core.normalize(l); if (seen[k] && seen[k] !== g.id) { dup++; } seen[k] = g.id; })));
   ok(dup === 0, "(f) no button label points at two different guides"); }
-{ let missing = 0; REAL.guides.forEach((g) => g.sections.forEach((sec) => sec.steps.forEach((st) => { if (st.image) { ["pt", "en"].forEach((l) => { if (!existsSync(new URL(st.image[l], root)) && !existsSync(new URL(st.image[l].replace(/^help\//, "help-private/"), root))) { missing++; } }); } })));
-  ok(missing === 0, "(f) every picture named in the shipped guides exists on disk (in help/ or, once moved out of git, in help-private/)"); }
+{
+  // Pictures are private (R2) and help-private/ is gitignored, so the check reads the committed manifest help/media-manifest.json
+  // (names, sizes, sha256; built by scripts/build-help-media-manifest.mjs) instead of the local disk. Where help-private/ or old
+  // pictures in help/ exist, those local files must also match the manifest.
+  const MANIFEST = loadManifest(root.pathname);
+  const cov = checkCoverage(REAL, MANIFEST);
+  ok(cov.errors.length === 0, "(f) every one of the " + cov.named + " pictures, posters and videos named in the shipped guides is in help/media-manifest.json, and the manifest lists nothing else" + (cov.errors.length ? " :: " + cov.errors.join(" || ") : ""));
+  if (MANIFEST) {
+    const loc = verifyLocal(MANIFEST, root.pathname);
+    if (loc.checked > 0) { ok(loc.errors.length === 0, "(f) the local picture files match the manifest: " + loc.summary + (loc.errors.length ? " :: " + loc.errors.join(" || ") : "")); }
+    else { console.log("INFO  (f) no local help-private/ files in this checkout, so only the manifest was compared (" + loc.summary + ")"); }
+  }
+}
 ok(!/[\u2013\u2014]/.test(JSON.stringify(REAL)), "(f) the shipped guides contain no long dash or en dash");
 
 // ---------------------------------------------------------------- (tags) who may see a guide

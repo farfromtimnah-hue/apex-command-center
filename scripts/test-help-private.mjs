@@ -3,9 +3,10 @@
 // help/guides.json, a fake R2 bucket and a fake clock. No network, no database.
 //
 //   node scripts/test-help-private.mjs
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { build, workerSrc } from "./fixtures/d1-shim.mjs";
+import { checkCoverage, verifyLocal, loadManifest } from "./help-media-manifest-lib.mjs";
 
 const require = createRequire(import.meta.url);
 const root = new URL("../", import.meta.url);
@@ -381,18 +382,28 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
 {
   const missing = [];
   let n = 0;
+  // The pictures are private (R2) and help-private/ is gitignored: existence is checked against the committed manifest
+  // (names, sizes, sha256), and any local copies must match it too.
+  const MANIFEST = loadManifest(root.pathname);
   REAL.guides.forEach((g) => {
     g.sections.forEach((s) => s.steps.forEach((st) => {
       if (!st.image) { return; }
       ["pt", "en"].forEach((l) => {
         const p = st.image[l]; n++;
         if (W.helpFileOwners(p).indexOf(g.id) === -1) { missing.push("owner " + g.id + " " + p); }
-        if (!existsSync(new URL(p, root)) && !existsSync(new URL(p.replace(/^help\//, "help-private/"), root))) { missing.push("file " + p); }
+        if (!Object.prototype.hasOwnProperty.call(MANIFEST ? MANIFEST.files : {}, p)) { missing.push("file not in help/media-manifest.json: " + p); }
       });
     }));
     if (g.video) { ["pt", "en"].forEach((l) => { const v = g.video[l]; if (!v) { return; } [v.src, v.poster].filter(Boolean).forEach((u) => { const p = new URL(u).pathname.slice(1); n++; if (W.helpFileOwners(p).indexOf(g.id) === -1) { missing.push("video owner " + g.id + " " + p); } }); }); }
   });
-  ok(n > 900 && missing.length === 0, "every one of " + n + " picture, poster and video paths names its guide (a file can belong to several guides) and exists on disk" + (missing.length ? " :: " + missing.slice(0, 3).join(" | ") : ""));
+  ok(n > 900 && missing.length === 0, "every one of " + n + " picture, poster and video paths names its guide (a file can belong to several guides) and is in help/media-manifest.json" + (missing.length ? " :: " + missing.length + " problem(s), first: " + missing.slice(0, 3).join(" | ") : ""));
+  const cov = checkCoverage(REAL, MANIFEST);
+  ok(cov.errors.length === 0, "help/media-manifest.json lists exactly the " + cov.named + " distinct media paths that guides.json names" + (cov.errors.length ? " :: " + cov.errors.join(" || ") : ""));
+  if (MANIFEST) {
+    const loc = verifyLocal(MANIFEST, root.pathname);
+    if (loc.checked > 0) { ok(loc.errors.length === 0, "the local picture files match the manifest: " + loc.summary + (loc.errors.length ? " :: " + loc.errors.join(" || ") : "")); }
+    else { console.log("INFO  no local help-private/ files in this checkout, so only the manifest was compared (" + loc.summary + ")"); }
+  }
   ok(core.validateTags(REAL).length === 0, "the real file's tags and groups are valid");
 }
 

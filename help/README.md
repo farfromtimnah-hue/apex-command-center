@@ -38,6 +38,17 @@ sizes of 20 uploaded files). Video `src` and `poster` keep the form
 `https://apex.resonateai.online/help/video/<guide-id>-pt.mp4`; the Worker reads
 only the path and replaces it with a signed link.
 
+**The media manifest.** `help/media-manifest.json` is committed. It lists every picture,
+poster and video that `guides.json` names, with byte size and sha256 (names and hashes only,
+never the files). `test-help-system.mjs`, `test-help-private.mjs` and
+`test-help-media-manifest.mjs` compare `guides.json` with it (a named file missing from it, or
+a manifest entry no guide names, fails), and when a `help-private/` folder exists they also
+check those local files against it. After any guide picture change, and after uploading, run
+`node scripts/build-help-media-manifest.mjs` (source `~/apex-client-files/help-private`, the
+folder that matches R2; paths it lacks are read from R2, read only) and commit the result.
+`in_r2: false` marks a file that exists locally but is not uploaded yet.
+`node scripts/build-help-media-manifest.mjs --check` compares without writing.
+
 **Who sees a guide.** Every client guide needs a `who` list, and `guides.json` has
 a top level `groups` object. See "Who sees a guide" below.
 

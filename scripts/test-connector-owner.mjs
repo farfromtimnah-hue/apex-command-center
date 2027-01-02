@@ -75,7 +75,10 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   ok(JSON.stringify(r.json.switches) === JSON.stringify({ leads: false, calendar: false, projects: false, estimates: false, prices: false, finances: false,
     // Actions build: the two new look switches and the draft switches, all off.
     invoices: false, documents: false, leads_draft: false, calendar_draft: false, projects_draft: false, estimates_draft: false, invoices_draft: false, documents_draft: false }) && Array.isArray(r.json.log) && r.json.log.length === 0, "the card shows every switch off and an empty log", r.json.switches);
-  ok(JSON.stringify(Object.keys(r.json)) === JSON.stringify(["enabled", "address", "connected", "connected_at", "approver_name", "last_used_at", "switches", "log"]), "the card has exactly its named fields", Object.keys(r.json));
+  // Build A (2026-12-29, part 2) changed this rule on purpose: one person may hold two connections (Claude and Claude Code), so the card also lists each of the caller's own. (Old list: enabled, address, connected, connected_at, approver_name, last_used_at, switches, log.)
+  ok(JSON.stringify(Object.keys(r.json)) === JSON.stringify(["enabled", "address", "connected", "connected_at", "approver_name", "last_used_at", "switches", "connections", "log"]), "the card has exactly its named fields", Object.keys(r.json));
+  ok(r.json.connections.length === 1 && JSON.stringify(Object.keys(r.json.connections[0])) === JSON.stringify(["id", "app", "connected_at", "approver_name", "last_used_at", "switches"]) && r.json.connections[0].app === "claude" && r.json.connections[0].connected_at === r.json.connected_at && JSON.stringify(r.json.connections[0].switches) === JSON.stringify(r.json.switches),
+    "its one connection is listed with its id, its app (Claude), the day it was connected and the same switches", r.json.connections);
   const names = w.ns.calls.slice(calls).map((x) => x.method + " " + String(x.args[0]).split(":")[0]);
   // Run 3 (G5): the rows of a counted request are added afterwards.
   ok(JSON.stringify(names) === JSON.stringify(["mcpCount mcp_owner", "mcpCount mcp_calls", "mcpAddRows " + today(), "mcpAddRowsGlobal biz_1"]) && ours(w, st).length <= 3 && ours(w, st).every((q) => /^SELECT/.test(q)), "the card takes the owner count and the global count, then at most three SELECT statements; then its rows are added", [names, ours(w, st).length]);
@@ -196,7 +199,7 @@ const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
   r = await disconnect(w, w.A.token);
   const after = w.ns.calls.slice(calls).map((x) => x.method);
   ok(isOk(r) && JSON.stringify(after) === JSON.stringify(["mcpBumpGen"]), "Disconnect takes NO count: its one object call raises the generation", after);
-  ok(logRows(w).length === logs + 1 && logRows(w).slice(-1)[0].tool === "disconnect" && logRows(w).slice(-1)[0].result === "ok" && logRows(w).slice(-1)[0].arg_names === null, "the real Disconnect appended exactly one log row", logRows(w).slice(-1)[0]);
+  ok(logRows(w).length === logs + 1 && logRows(w).slice(-1)[0].tool === "disconnect" && logRows(w).slice(-1)[0].result === "ok" && /^\["by:owner:[A-Za-z0-9._@-]+","ended:\d+"\]$/.test(logRows(w).slice(-1)[0].arg_names), "the real Disconnect appended exactly one log row (X4, 2026-12-30: it names who pressed it and how many ended)", logRows(w).slice(-1)[0]);
   const gone = snapshot(w);
   calls = w.ns.calls.length;
   r = await disconnect(w, w.A.token);
@@ -338,7 +341,7 @@ const counterDown = /^Apex Claude connector: a counter object failed at UTC hour
 ok(worlds.every((w) => w.d.foreignWritesButAlerts().length === 0 && w.d.alerts().filter((t) => !counterDown.test(t)).length === (w.alertsExpected || 0) && w.d.alerts().filter((t) => counterDown.test(t)).length <= 1),
   "no INSERT, UPDATE or DELETE on a table that does not start with ai_ (the ticket of an urgent alert apart): one revoke_failed alert in the one failing Disconnect, at most one counter_down alert where the counter failed, and no other alert", worlds.map((w) => w.d.alerts()).filter((a) => a.length));
 ok(worlds.filter((w) => !w.noConnectorTables).every((w) => w.d.all("SELECT * FROM ai_action_log").every((x) => ["controls", "disconnect"].indexOf(x.tool) !== -1 && x.result === "ok" && x.record_ids === null && x.error_code === null &&
-  (x.arg_names === null || JSON.parse(x.arg_names).every((k) => AREAS.indexOf(k) !== -1)))), "no log row holds a value, a credential or anything but the fixed words and key names");
+  (x.arg_names === null || JSON.parse(x.arg_names).every((k) => AREAS.indexOf(k) !== -1 || (x.tool === "disconnect" && /^(by:(owner|partner|[a-z_]+):[A-Za-z0-9._@-]{0,60}|ended:\d+)$/.test(k)))))), "no log row holds a value, a credential or anything but the fixed words and key names");
 ok(allLogs.every((l) => /^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)) && allLogs.every((l) => l.indexOf("apxai_") === -1 && l.indexOf(KEY) === -1), "every log line is a fixed word with an error name or the mcp_rows line", allLogs.filter((l) => !/^(mcp_[a-z_]+ [A-Za-z]*|mcp_rows \d+ \d+ \d+)$/.test(l)).slice(0, 4));
 ok(worlds.every((w) => w.outbound === 0), "no outbound request was made");
 void clock;

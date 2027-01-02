@@ -62,12 +62,19 @@
 
       var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
       var BLOB_KEY = "apex_claude_blob";
+      // The two return addresses an app may have, as the Worker checks them: Claude's own, or an address on
+      // this computer (Claude Code): one anchored pattern over the raw text, never parsed or decoded.
+      var CLAUDE_BACK = "https://claude.ai/api/mcp/auth_callback";
+      var LOOPBACK = /^http:\/\/(?:localhost|127\.0\.0\.1):(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\/callback$/;
+      function isLoopback(address) { return typeof address === "string" && address.length <= 64 && LOOPBACK.test(address); }
       var root = document.getElementById("claudeApprove");
 
       // The words. English first, then Portuguese.
       var WORDS = {
         title: ["Connect Claude to Apex", "Conectar o Claude \u00e0 Apex"],
         ask: ["Claude (claude.ai) is asking to connect to your business.", "O Claude (claude.ai) est\u00e1 pedindo para se conectar \u00e0 sua empresa."],
+        askCode: ["Claude Code is asking to connect to your business.", "O Claude Code est\u00e1 pedindo para se conectar \u00e0 sua empresa."],
+        loopback: ["This will return to an app on your own computer. Press Allow only if you just started this from Claude Code on this computer.", "Isto vai voltar para um aplicativo no seu pr\u00f3prio computador. Toque em Permitir s\u00f3 se voc\u00ea acabou de iniciar isto pelo Claude Code neste computador."],
         business: ["Business", "Empresa"],
         signedIn: ["Signed in as", "Conectado como"],
         askedAt: ["Asked at", "Pedido \u00e0s"],
@@ -244,7 +251,7 @@
           asking = false;
           var d = answer.data;
           if (answer.status !== 200 || !d || typeof d.id !== "string") { refused(answer.status === 200 ? 0 : answer.status, blob, d); return; }
-          var keep = { id: d.id, business_name: d.business_name, signed_in_name: d.signed_in_name, requested_at: d.requested_at, app_name: d.app_name, return_host: d.return_host };
+          var keep = { id: d.id, business_name: d.business_name, signed_in_name: d.signed_in_name, requested_at: d.requested_at, app_name: d.app_name, return_host: d.return_host, loopback: d.loopback === true };
           sessionSet("apex_claude_req:" + blob.id, JSON.stringify(keep));
           showAsk(blob, keep);
         }, function () {
@@ -275,12 +282,16 @@
 
       function showAsk(blob, request) {
         var card = frame();
-        card.appendChild(both("p", "ca-line", WORDS.ask));
-        card.appendChild(el("div", "ca-app", request.app_name || ""));
-        card.appendChild(el("div", "ca-host", request.return_host || ""));
+        // A request that returns to this computer (Claude Code) is told by the address of the request itself:
+        // the page then names Claude Code, shows that exact address, and always warns.
+        var local = isLoopback(blob.redirect);
+        card.appendChild(both("p", "ca-line", local ? WORDS.askCode : WORDS.ask));
+        card.appendChild(el("div", "ca-app", local ? "Claude Code" : (request.app_name || "")));
+        card.appendChild(el("div", "ca-host", local ? blob.redirect : (request.return_host || "")));
         row(card, WORDS.business, el("div", "ca-value", request.business_name || ""));
         row(card, WORDS.signedIn, el("div", "ca-value", request.signed_in_name || ""));
         row(card, WORDS.askedAt, both("div", "ca-value", [when(request.requested_at, "en"), when(request.requested_at, "pt")]));
+        if (local) { card.appendChild(both("p", "ca-note", WORDS.loopback)); }
         card.appendChild(both("p", "ca-note", WORDS.started));
         card.appendChild(both("p", "ca-note", WORDS.can));
         card.appendChild(both("p", "ca-note", WORDS.areas));
@@ -296,7 +307,7 @@
           post("/api/claude/requests/" + encodeURIComponent(request.id) + "/decision", { allow: yes }).then(function (answer) {
             var d = answer.data;
             if (answer.status !== 200 || !d) { refused(answer.status === 200 ? 0 : answer.status, blob, d); return; }
-            var next = yes ? goodComplete(d.complete) : goodDenied(d.redirect);
+            var next = yes ? goodComplete(d.complete) : goodDenied(d.redirect, blob);
             if (!next) { showLine("busy"); return; }
             location.replace(next);
           }, function () {
@@ -319,16 +330,18 @@
           return "";
         }
       }
-      // Deny: only Claude's own return address.
-      function goodDenied(address) {
-        return typeof address === "string" && address.indexOf("https://claude.ai/api/mcp/auth_callback?") === 0 ? address : "";
+      // Deny: only the return address of THIS request: Claude's own, or the exact address on this computer.
+      function goodDenied(address, blob) {
+        if (typeof address !== "string") { return ""; }
+        var back = isLoopback(blob.redirect) ? blob.redirect : (blob.redirect === CLAUDE_BACK ? CLAUDE_BACK : "");
+        return back && address.indexOf(back + "?") === 0 ? address : "";
       }
 
       // ---- on load
       startLanguage();
       var blob = readBlob();
       if (!blob) { showLine("browser"); return; }
-      if (blob.redirect.indexOf("https://claude.ai/") !== 0) { showLine("app"); return; }
+      if (blob.redirect !== CLAUDE_BACK && !isLoopback(blob.redirect)) { showLine("app"); return; }
       if (sessionGet("apex_claude_done:" + blob.id)) { showLine("expired"); return; }
       ask(blob);
     })();

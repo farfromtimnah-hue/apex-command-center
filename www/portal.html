@@ -3520,6 +3520,15 @@
       address: ["To connect, add this address in Claude:", "Para conectar, adicione este endere\u00e7o no Claude:"],
       disconnect: ["Disconnect", "Desconectar"],
       again: ["Press again to disconnect", "Toque de novo para desconectar"],
+      // One person may connect two apps: Claude, and Claude Code on their own computer. Each has its own block.
+      appClaude: ["Claude", "Claude"],
+      appCode: ["Claude Code", "Claude Code"],
+      disconnectAll: ["Disconnect all", "Desconectar tudo"],
+      againAll: ["Press again to disconnect all", "Toque de novo para desconectar tudo"],
+      // The owner's emergency control: every Claude connection of the whole business, in two presses.
+      everyone: ["Disconnect everyone", "Desconectar todos"],
+      againEveryone: ["Press again to disconnect everyone", "Toque de novo para desconectar todos"],
+      everyoneNote: ["Ends every Claude connection of this business, yours and everyone else's.", "Encerra todas as conex\u00f5es do Claude desta empresa, as suas e as de todas as outras pessoas."],
       cancel: ["Cancel", "Cancelar"],
       others: ["Other people's connections", "Conex\u00f5es de outras pessoas"],
       activity: ["What Claude did", "O que o Claude fez"],
@@ -3636,8 +3645,19 @@
           address.setAttribute("style", "font-size:14px;font-weight:600;overflow-wrap:anywhere;margin-top:4px;");
           card.appendChild(address);
         }
+      } else if (Array.isArray(d.connections) && d.connections.length) {
+        // One block for each of the person's own connections, each addressed by its id, with its own switches
+        // and its own Disconnect. The block is the card's own connection block (claudeCardConnection).
+        d.connections.forEach(function(one, index) {
+          var label = claudeCardBoth("p", "toggle-state", one.app === "code" ? CLAUDE_CARD_WORDS.appCode : CLAUDE_CARD_WORDS.appClaude);
+          label.setAttribute("style", "margin-top:" + (index ? "18px" : "0") + ";");
+          card.appendChild(label);
+          claudeCardConnection(card, one, "?connection=" + encodeURIComponent(String(one.id)), say, index === d.connections.length - 1);
+        });
+        // Disconnect all: everything of this person, and nobody else's. Only when there is more than one.
+        if (d.connections.length > 1) { claudeCardLeave(card, "?mine=1", say, CLAUDE_CARD_WORDS.disconnectAll, CLAUDE_CARD_WORDS.againAll); }
       } else {
-        claudeCardConnection(card, d, "", say);
+        claudeCardConnection(card, d, "", say, true);
       }
       if (Array.isArray(d.others) && d.others.length) {
         var title = claudeCardBoth("div", "card-title", CLAUDE_CARD_WORDS.others);
@@ -3647,8 +3667,18 @@
           var name = claudeCardEl("p", "toggle-state", typeof other.name === "string" ? other.name : "");
           name.setAttribute("style", "margin-top:12px;");
           card.appendChild(name);
-          claudeCardConnection(card, other, "?connection=" + encodeURIComponent(other.id), say);
+          if (other.app === "code") { card.appendChild(claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.appCode)); }
+          claudeCardConnection(card, other, "?connection=" + encodeURIComponent(other.id), say, false);
         });
+      }
+      // The owner's emergency control: ONE button that ends every Claude connection of the whole business (the owner's own
+      // and everybody else's). Shown to the owner only, whenever anything is connected; the server refuses anybody else.
+      // It is the card's own Disconnect (claudeCardLeave): two presses, never a pop up.
+      if (typeof portalLoginRole !== "undefined" && portalLoginRole === "client" && (d.connected === true || (Array.isArray(d.others) && d.others.length))) {
+        var everyoneNote = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.everyoneNote);
+        everyoneNote.setAttribute("style", "margin-top:16px;");
+        card.appendChild(everyoneNote);
+        claudeCardLeave(card, "?everyone=1", say, CLAUDE_CARD_WORDS.everyone, CLAUDE_CARD_WORDS.againEveryone);
       }
       if (Array.isArray(d.log)) { claudeCardActivity(card, d.log); }
       card.appendChild(noteLine);
@@ -3669,8 +3699,9 @@
       });
     }
     // One connection: when, its switches and Disconnect. query: "" for the
-    // caller's own, "?connection=<id>" for somebody else's.
-    function claudeCardConnection(card, d, query, say) {
+    // caller's own (an older answer), "?connection=<id>" for one named by its id.
+    // lines: true for the last of the caller's own blocks (the two lines about what Claude never does).
+    function claudeCardConnection(card, d, query, say, lines) {
       var on = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.connectedOn);
       on.appendChild(claudeCardEl("span", "show-en", " " + claudeCardWhen(d.connected_at, "en")));
       on.appendChild(claudeCardEl("span", "show-pt", " " + claudeCardWhen(d.connected_at, "pt")));
@@ -3742,7 +3773,7 @@
         row.appendChild(pair);
         card.appendChild(row);
       });
-      if (!query) {
+      if (lines === true) {
         var neverLine = claudeCardBoth("p", "muted", CLAUDE_CARD_WORDS.never);
         neverLine.setAttribute("style", "margin-top:12px;");
         card.appendChild(neverLine);
@@ -3750,18 +3781,22 @@
         areasLine.setAttribute("style", "margin-top:12px;");
         card.appendChild(areasLine);
       }
-      // Disconnect: two presses on the page, never a pop up.
+      claudeCardLeave(card, query, say, CLAUDE_CARD_WORDS.disconnect, CLAUDE_CARD_WORDS.again);
+    }
+    // Disconnect: two presses on the page, never a pop up. query picks what ends: one connection by its id,
+    // "?mine=1" for everything of this person, the everyone query for the whole business (the owner only), "" as an older answer had it.
+    function claudeCardLeave(card, query, say, firstWords, againWords) {
       var actions = claudeCardEl("div", "");
       actions.setAttribute("style", "display:flex;flex-direction:column;gap:8px;margin-top:14px;");
       var leaving = false;
       function firstStep() {
         claudeCardEmpty(actions);
-        actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.disconnect, secondStep));
+        actions.appendChild(claudeCardButton("btn-outline", firstWords, secondStep));
       }
       function secondStep() {
         claudeCardEmpty(actions);
         say("");
-        actions.appendChild(claudeCardButton("btn-outline", CLAUDE_CARD_WORDS.again, function() {
+        actions.appendChild(claudeCardButton("btn-outline", againWords, function() {
           if (leaving) { return; }
           leaving = true;
           apiFetch("/api/clients/" + clientId + "/claude/connection" + query, { method: "DELETE" })

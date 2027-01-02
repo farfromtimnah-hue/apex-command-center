@@ -135,6 +135,10 @@ BS_LANDING_URL               = "https://apex.resonateai.online/start.html"
 TWILIO_FROM_NUMBER           = ""
 TWILIO_MESSAGING_SERVICE_SID = "MGc14bc35fd5618ff4e8367767feb67a73"
 REMINDER_TEXTS_ENABLED       = "1"
+# NEVER add the connector's no outbound flag here, as a var or as a secret (the name is set in mcpActionCall in
+# worker/index.js, on the copy of the settings an assistant action gets, and nowhere else). On the Worker's own
+# settings the value "1" stops every text, push, payment and other outside call of the live app. The Worker logs
+# a loud error on every request if it finds it, and scripts/test-connector-actions.mjs fails if this file names it.
 # Pay first sign up: the one setup link text to a paid customer who has not finished. OFF: the approved texting
 # campaign covers appointment texts only. "1" turns it on (and shows the notice on the payment page).
 SETUP_TEXT_ENABLED           = ""

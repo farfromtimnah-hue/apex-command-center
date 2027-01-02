@@ -89,8 +89,11 @@ const fill = (w, biz, kind, n) => w.ns.state(BIZ(biz)).db.prepare("INSERT INTO m
 // ======================================================================
 const tally = (read, written) => ({ statements: 1, rowsRead: read, rowsWritten: written || 0 });
 {
-  // Both budgets 0, as built: it never alerts.
-  ok(OBJECT_LIMITS.accountRowsReadBudget === 0 && OBJECT_LIMITS.accountRowsWrittenBudget === 0, "as built both account budgets are 0");
+  // Build A (2026-12-29, part 5) changed this rule on purpose. Old: "as built both account budgets are 0" (the alarm was off).
+  // New: as built the alarm is ON, 50,000 rows read and 20,000 rows written a day. A budget of 0 still means off, and that is still tested here.
+  ok(OBJECT_LIMITS.accountRowsReadBudget === 50000 && OBJECT_LIMITS.accountRowsWrittenBudget === 20000, "as built the account budgets are 50,000 rows read and 20,000 rows written");
+  OBJECT_LIMITS.accountRowsReadBudget = 0;
+  OBJECT_LIMITS.accountRowsWrittenBudget = 0;
   const w = world();
   for (let i = 0; i < 6; i++) { await w.direct(() => w.W.mcpAddRows(w.env, null, "biz_" + i, tally(900000, 900000))); }
   ok(w.sent.length === 0 && w.d.alerts().length === 0, "with both budgets 0 the account alert does not fire, whatever the rows", w.sent);

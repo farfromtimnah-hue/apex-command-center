@@ -42,7 +42,8 @@ const EXPECTED_NAMES = ["ownerBusiness", "approverLogin", "approverGoogle", "peo
   // Actions build: the action log row with record ids, the estimate drafts built with the owner, three small checks.
   "logInsertWrite", "estDraftInsert", "estDraftUpdate", "estDraftOne", "estDraftsOpen", "estDraftPlaced", "estDraftFinish", "estDraftRelease", "estimateState", "leadExists", "leadMerged", "leadContact", "priceRates",
   "purgeNextBusiness", "businessExists", "purgeOld", "alertMark"];
-ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES), "MCP_STATEMENTS holds exactly the named statements of the actions build", names);
+// Build A (2026-12-29, part 1) added ONE statement on purpose: requestBack, the app id and the return address saved for a request, read before /oauth/complete writes anything.
+ok(JSON.stringify(names) === JSON.stringify(EXPECTED_NAMES.slice(0, 12).concat(["requestBack"], EXPECTED_NAMES.slice(12))) && EXPECTED_NAMES[11] === "requestDeny" && EXPECTED_NAMES[12] === "completeUser", "MCP_STATEMENTS holds exactly the named statements of the actions build, and requestBack of Build A after requestDeny", names);
 // The statements that do not bind a business (E6): each has its own fixed bound.
 // Run 3 (section I) added the purge: purgeNextBusiness walks the log by its
 // primary key (client_id > ?) and businessExists names the business as clients.id = ?.

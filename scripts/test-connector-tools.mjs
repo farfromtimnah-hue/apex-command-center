@@ -43,7 +43,14 @@ const tools = allTools.slice(0, 6);
 const HASH = createHash("sha256").update(JSON.stringify(tools)).digest("hex");
 ok(HASH === "e78790766b875ca8f40c524f0e4d3759b92086e7e66de4d4944afe2e566a84ab", "the SHA-256 of the six read tool objects (names, titles, descriptions, schemas, annotations) is the pinned one of run 3", HASH);
 const HASH_ALL = createHash("sha256").update(JSON.stringify(allTools)).digest("hex");
-ok(HASH_ALL === "d78ef76d2986cf50390af5648ebdf107d52c31feeb98beef05ff017a54b9482e", "the SHA-256 of the whole list with the actions is the pinned one (stage 1 2026-12-26: the four tools that modify a record say destructiveHint true, place_estimate_draft among them: it changes the lead's value, costs and job name)", HASH_ALL);
+// Build A (2026-12-29, part 4): the pin moved from d78ef76d2986cf50390af5648ebdf107d52c31feeb98beef05ff017a54b9482e because ONE description changed (save_estimate_draft, reworded: the old text told Claude how to run the conversation).
+ok(HASH_ALL === "2f191a549bc7d896b72c8c1491c88d4638c15bc72daa589940c05c3f85e3f4a8", "the SHA-256 of the whole list with the actions is the pinned one (Build A 2026-12-29: the save_estimate_draft description was reworded; nothing else moved)", HASH_ALL);
+{
+  const SAVE_TEXT = "Saves an estimate draft for the connected business, or updates a saved one when draft_id is given. A field that is sent replaces the saved value; a field that is not sent keeps it; options replace all saved options. The sources field records where each value came from. The answer returns the draft, the fields still missing and a suggested question for each. Nothing is sent to the customer.";
+  const save = allTools.find((t) => t.name === "save_estimate_draft");
+  ok(SAVE_TEXT.length === 392 && save.description === SAVE_TEXT, "the save_estimate_draft description is exactly the reworded text (392 characters): it describes the tool and does not tell Claude how to behave", save.description);
+  ok(save.title === "Build an estimate with the owner" && JSON.stringify(save.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }) && Object.keys(save.inputSchema.properties).length === 16, "nothing else about that tool changed (title, hints, the 16 input fields)", Object.keys(save.inputSchema.properties).length);
+}
 const actionTools = allTools.slice(6);
 ok(actionTools.every((t) => t.name === "get_estimate_drafts" ? (t.annotations.readOnlyHint === true && Object.keys(t.annotations).length === 2) : JSON.stringify(t.annotations) === JSON.stringify({ readOnlyHint: false, destructiveHint: ["update_lead", "log_lead_follow_up", "save_estimate_draft", "place_estimate_draft"].includes(t.name), idempotentHint: false, openWorldHint: false })),
   "every action declares readOnlyHint false, idempotentHint false, openWorldHint false, and destructiveHint true only when it modifies; the drafts read is read only");
@@ -90,6 +97,127 @@ ok(throwsWith(Object.assign(base(), { annotations: { readOnlyHint: true } })) !=
 ok(throwsWith(Object.assign(base(), { inputSchema: { type: "object", properties: {} } })) !== "", "an input schema without additionalProperties false makes the registry throw");
 { let threw = false; try { mod.mcpBuildRegistry([base(), base()]); } catch (e) { threw = true; } ok(threw, "two tools with the same name make the registry throw"); }
 ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|send|pay/.test(n)), "no tool name suggests a write");
+
+
+// ======================================================================
+// BUILD A (2026-12-29), part 6. A new registry class for outward tools. No tool uses it yet.
+// The effect prepare_outward means: prepares something a customer will see and sends nothing.
+// ======================================================================
+{
+  const OUT = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  const outward = (over) => Object.assign({ name: "prepare_customer_text", title: "T", area: "leads", effects: ["prepare_outward"], switch: "outward_draft", description: "x",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: Object.assign({}, OUT) }, over || {});
+  const build = (def) => { try { return mod.mcpBuildRegistry([def]); } catch (e) { return String(e.message || "threw"); } };
+  const good = build(outward());
+  ok(typeof good === "object" && good.has("prepare_customer_text"), "a well formed outward definition loads (in the test only)", good);
+  ok(typeof good === "object" && JSON.stringify(good.list[0].annotations) === JSON.stringify(OUT) && Object.keys(good.list[0].annotations).length === 4, "its annotations on the wire are exactly readOnlyHint false, destructiveHint true, idempotentHint false, openWorldHint true");
+  ok(typeof good === "object" && good.isWrite("prepare_customer_text") === true && good.ownSwitchOf("prepare_customer_text") === "outward_draft" && good.areaOf("prepare_customer_text") === "leads", "it is an action of its area (look and draft) AND names its own switch");
+  ok(typeof good === "object" && !("switch" in good.list[0]) && !("effects" in good.list[0]) && !("area" in good.list[0]), "the switch name, the effect and the area never go on the wire");
+  // every other hint mix stops the registry
+  const bools = [true, false];
+  let mixes = 0, refused = 0;
+  for (const a of bools) { for (const b of bools) { for (const c of bools) { for (const d of bools) {
+    const hints = { readOnlyHint: a, destructiveHint: b, idempotentHint: c, openWorldHint: d };
+    if (JSON.stringify(hints) === JSON.stringify(OUT)) { continue; }
+    mixes++;
+    if (typeof build(outward({ annotations: hints })) === "string") { refused++; }
+  } } } }
+  ok(mixes === 15 && refused === 15, "each of the 15 other mixes of the four hints stops the registry for an outward tool", { mixes: mixes, refused: refused });
+  for (const [label, hints] of [["three hints only", { readOnlyHint: false, destructiveHint: true, idempotentHint: false }], ["a fifth hint", Object.assign({ title: "x" }, OUT)], ["no hints", undefined], ["hints as text", "outward"],
+    ["openWorldHint as the text true", Object.assign({}, OUT, { openWorldHint: "true" })], ["destructiveHint as 1", Object.assign({}, OUT, { destructiveHint: 1 })]]) {
+    ok(typeof build(outward({ annotations: hints })) === "string", "an outward tool with " + label + " stops the registry");
+  }
+  for (const [label, over] of [["no switch name", { switch: undefined }], ["an empty switch name", { switch: "" }], ["a switch name that is not text", { switch: true }], ["a switch name with a space", { switch: "outward draft" }],
+    ["a switch name in capitals", { switch: "OUTWARD" }], ["the look switch of an area as its own switch", { switch: "leads" }], ["the draft switch of an area as its own switch", { switch: "leads_draft" }],
+    ["the finances switch as its own switch", { switch: "finances" }], ["a switch name of 65 characters", { switch: "a".repeat(65) }], ["a switch named __proto__", { switch: "__proto__" }]]) {
+    const d = outward(over);
+    if (over.switch === undefined) { delete d.switch; }
+    ok(typeof build(d) === "string", "an outward tool with " + label + " stops the registry", build(d));
+  }
+  for (const part of ["delete", "remove", "send", "message", "pay", "refund", "charge", "sign", "setting", "people", "invite", "account"]) {
+    ok(typeof build(outward({ name: "prepare_" + part + "_text" })) === "string", "an outward tool whose name contains " + part + " still stops the registry");
+  }
+  ok(typeof build(outward({ area: "prices" })) === "string" && typeof build(outward({ area: "finances" })) === "string", "an outward tool in an area with no draft switch stops the registry");
+  ok(typeof build(outward({ effects: ["prepare_outward", "add"] })) === "string" && typeof build(outward({ effects: ["message_customers"] })) === "string" && typeof build(outward({ effects: ["outward"] })) === "string", "two effects, a never grantable effect or an unknown effect stop the registry");
+  // the other classes cannot borrow from the new one
+  const act = (effect, hints, more) => Object.assign({ name: "make_things", title: "T", area: "leads", effects: [effect], description: "x", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: hints }, more || {});
+  ok(typeof build(act("add", { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true })) === "string" && typeof build(act("change", OUT)) === "string", "an add or a change action with openWorldHint true still stops the registry");
+  ok(typeof build(act("add", { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }, { switch: "outward_draft" })) === "string", "an add action that names a switch of its own stops the registry (only an outward tool has one)");
+  ok(typeof build({ name: "list_things", title: "T", area: "leads", switch: "outward_draft", description: "x", inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, destructiveHint: false } }) === "string", "a read tool that names a switch of its own stops the registry");
+  ok(JSON.stringify(mod.AI_ACTION_EFFECTS) === JSON.stringify(["add", "change"]) && mod.AI_OUTWARD_EFFECT === "prepare_outward", "the add and change effects are as they were; the outward effect is its own constant");
+  ok(R.list.every((t) => t.annotations.openWorldHint !== true) && R.list.every((t) => R.ownSwitchOf(t.name) === null), "no tool of the Worker's own list uses the outward class yet");
+  // the call itself: a tool with its own switch is refused while that switch is not exactly true
+  const protocol = stripComments(mcpFile("index.mjs"));
+  ok(/const own = MCP_TOOLS\.ownSwitchOf\(name\);\s*if \(own !== null && switches\[own\] !== true\) \{ return toolError\("draft_off"\); \}/.test(protocol), "tools/call refuses a tool that has its own switch unless that switch is exactly true (a switch nobody stores yet is off)");
+}
+
+// ======================================================================
+// BUILD A, part 8. Two guard tests for the later builds.
+// ======================================================================
+{
+  // (a) THE ROUTE TEST. Every tool has the route it stands for, and what its handler really calls is that route.
+  const W = on.W;
+  const block = connectorBlock();
+  const fnSrc = (name) => { const at = block.search(new RegExp("\\n(async )?function " + name + "\\(")); if (at < 0) { return null; } return block.slice(at, block.indexOf("\n}\n", at) + 3); };
+  // The tools whose handler makes NO direct call of an app handler, by name: a new tool cannot join this list silently.
+  const NO_CALL = ["list_leads_needing_attention", "get_lead", "list_calendar", "get_project_status", "list_estimates", "list_price_list", "save_estimate_draft", "get_estimate_drafts"];
+  // The helpers of the block that call the app themselves, by name, with what each may reach (a read through an inline function).
+  const HELPERS = { mcpEstimateSetupOk: "gm/doc-settings" };
+  const CALL = /scope\.call\((handle(Post|Put|Get|Delete)[A-Za-z0-9]+), ((?:"[^"]*"|args\.[a-z_]+|\s|\+)+?)[,)]/g;
+  const pathOf = (expr) => expr.split("+").map((t) => t.trim()).map((t) => (/^"[^"]*"$/.test(t) ? t.slice(1, -1) : "x")).join("");
+  const routes = W.MCP_TOOL_ROUTES;
+  ok(routes && typeof routes === "object" && Array.isArray(W.MCP_APP_READ_TOOLS), "the route table and the list of app read tools are there");
+  const names = R.list.map((t) => t.name);
+  for (const name of names) {
+    const route = routes[name];
+    ok(Array.isArray(route) && route.length === 2 && ["GET", "POST", "PUT"].indexOf(route[0]) !== -1 && /^gm\/[a-z-]+(\/x(\/[a-z-]+)?)?$/.test(route[1]), name + " has its entry in MCP_TOOL_ROUTES (a method and a path of the app)", route);
+    const handler = W.MCP_TOOL_HANDLERS[name];
+    const src = typeof handler === "function" ? fnSrc(handler.name) : null;
+    ok(typeof src === "string" && src.length > 0, name + ": its handler is a named function of the connector block");
+    if (!src) { continue; }
+    const direct = (src.match(/scope\.call\(/g) || []).length;
+    const found = [...src.matchAll(CALL)];
+    if (NO_CALL.indexOf(name) !== -1) { ok(direct === 0, name + " makes no direct call of an app handler (it is on the named list)", direct); continue; }
+    ok(direct > 0 && found.length === direct, name + ": every call of the app in its handler names one app handler and a fixed path (" + direct + ")", { direct: direct, read: found.length });
+    for (const m of found) {
+      ok(m[2].toUpperCase() === route[0] && pathOf(m[3]) === route[1], name + ": its handler calls " + m[2].toUpperCase() + " " + pathOf(m[3]) + ", the same method and path as its entry", { entry: route, handler: m[1], path: pathOf(m[3]) });
+    }
+    ok(R.isWrite(name) ? route[0] !== "GET" : route[0] === "GET", name + ": an action stands for a POST or a PUT, a read for a GET", route);
+  }
+  ok(Object.keys(routes).every((n) => R.has(n)) && Object.keys(routes).length === names.length, "the route table holds an entry for every tool and for nothing else", Object.keys(routes).filter((n) => !R.has(n)));
+  ok(W.MCP_APP_READ_TOOLS.every((n) => R.has(n) && !R.isWrite(n) && Array.isArray(routes[n])), "every app read tool is a read tool with an entry");
+  // No other function of the block reaches the app on its own.
+  const callers = [...block.matchAll(/\n(?:async )?function ([A-Za-z0-9_]+)\(/g)].map((m) => m[1]).filter((n) => /scope\.call\(/.test(fnSrc(n) || ""));
+  const handlerNames = names.map((n) => W.MCP_TOOL_HANDLERS[n].name);
+  const strays = callers.filter((n) => handlerNames.indexOf(n) === -1 && !Object.prototype.hasOwnProperty.call(HELPERS, n));
+  ok(strays.length === 0, "scope.call is used only by tool handlers and by the named helpers", strays);
+  for (const h of Object.keys(HELPERS)) {
+    const src = fnSrc(h) || "";
+    ok((src.match(/scope\.call\(/g) || []).length === 1 && src.indexOf("}, \"" + HELPERS[h] + "\", {})") !== -1 && !/\.run\(|INSERT|UPDATE|DELETE/.test(src), h + " makes one call, a read, with the fixed path " + HELPERS[h]);
+  }
+  ok((block.match(/scope\.call\(/g) || []).length === callers.reduce((n, c) => n + (fnSrc(c).match(/scope\.call\(/g) || []).length, 0), "every scope.call of the block is inside one of those functions");
+  // (the check itself fails on a difference)
+  ok(pathOf('"gm/leads/" + args.id') === "gm/leads/x" && pathOf('"gm/jobs/" + args.project_id + "/notes"') === "gm/jobs/x/notes" && pathOf('"gm/events"') === "gm/events", "(record ids in a path are read as x)");
+}
+{
+  // (b) THE RESERVED NAMES. The names the later builds will add, one by one. Each passes the forbidden word check,
+  // none repeats, and no OTHER name may join the registry.
+  const PLANNED = ["find_leads", "find_calendar_entries", "read_estimate", "check_estimate_ready", "update_estimate", "revise_estimate", "ask_owner_to_approve_estimate", "update_calendar_entry", "set_lead_outcome",
+    "create_project", "update_project", "find_price_list_items", "list_price_changes", "add_price_list_items", "set_empty_prices", "change_price", "list_invoices", "record_money_received", "prepare_customer_text",
+    "contract_ready_check", "make_contract_draft"];
+  const FORBIDDEN = ["delete", "remove", "send", "message", "pay", "refund", "charge", "sign", "setting", "people", "invite", "account"];
+  const LIVE = NAMES.concat(ACTION_NAMES);
+  ok(PLANNED.length === 21 && new Set(PLANNED).size === 21 && PLANNED.every((n) => LIVE.indexOf(n) === -1), "the 21 planned names are unique and none is a live name");
+  for (const n of PLANNED) {
+    ok(/^[a-z][a-z_]{2,63}$/.test(n) && FORBIDDEN.every((word) => n.indexOf(word) === -1), "the planned name " + n + " holds no forbidden word", FORBIDDEN.filter((word) => n.indexOf(word) !== -1));
+    const built = (() => { try { mod.mcpBuildRegistry([Object.assign(base(), { name: n })]); return ""; } catch (e) { return String(e.message); } })();
+    ok(built === "", "and the registry itself accepts the name " + n, built);
+  }
+  const now = R.list.map((t) => t.name);
+  ok(now.every((n) => LIVE.indexOf(n) !== -1 || PLANNED.indexOf(n) !== -1), "the registry holds no name outside the 16 live ones and the 21 planned ones", now.filter((n) => LIVE.indexOf(n) === -1 && PLANNED.indexOf(n) === -1));
+  ok(LIVE.every((n, i) => now[i] === n), "no live tool was renamed or moved: the 16 live names come first, in their order", now.slice(0, 16));
+  ok(new Set(now).size === now.length, "no name repeats");
+}
 
 // ---- tools/call: the fixed codes, in order
 {

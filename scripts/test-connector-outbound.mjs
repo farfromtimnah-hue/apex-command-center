@@ -272,7 +272,7 @@ try {
 // ======================================================================
 {
   const src = CODE;
-  ok(/fetch: async function\(request, env, ctx\) \{\n        mcpOutboundMisset\(env\);/.test(src) && /scheduled: async function\(event, env, ctx\) \{\s*installSendBlock\(env\);\s*if \(event && event\.cron === MCP_LIMITS\.purgeCron\) \{\s*[^\n]*\n\s*return;\s*\}\s*mcpOutboundMisset\(env\);/.test(src),
+  ok(/fetch: async function\(request, env, ctx\) \{\n        mcpOutboundMisset\(env\);/.test(src) && /scheduled: async function\(event, env, ctx\) \{\s*installSendBlock\(env\);\s*if \(event && event\.cron === MCP_LIMITS\.purgeCron\) \{\s*[^\n]*\n\s*(?:[^\n]*\n\s*)?return;\s*\}\s*mcpOutboundMisset\(env\);/.test(src),
     "the Worker's fetch entry checks for the misplaced setting in its first statement, and the scheduled entry right after the purge tick's early return, before any other work");
   for (const [value, loud] of [["1", true], ["0", true], ["", true], [undefined, false]]) {
     const w = makeWorld({ env: { MCP_NO_OUTBOUND: value } });

@@ -41002,8 +41002,8 @@
             {
               "n": 2,
               "text": {
-                "en": "In the question, tap Yes, disconnect. Apex takes back its permission at Google and deletes the saved YouTube data of that channel from Apex at once: the channel name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files that no other post uses. Nothing is deleted on YouTube, videos already published stay on the channel, and your notes stay. Tap Keep connected to change your mind.",
-                "pt": "Na pergunta, toque em Sim, desconectar. O Apex retira a permissão no Google e apaga do Apex na hora os dados do YouTube salvos desse canal: o nome e o ID do canal, os números, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Nada é apagado no YouTube, os vídeos já publicados continuam no canal, e as suas anotações ficam. Toque em Manter conectado para desistir."
+                "en": "Apex asks Disconnect and delete? Tap Yes, disconnect and delete. Apex takes back its permission at Google and deletes the saved YouTube data of that channel from Apex at once: the channel name and ID, the numbers, the reports, the video list, the scheduled videos and the uploaded video files that no other post uses. Nothing is deleted on YouTube, videos already published stay on the channel, and your notes stay. Tap Keep connected to change your mind.",
+                "pt": "O Apex pergunta Desconectar e apagar? Toque em Sim, desconectar e apagar. O Apex retira a permissão no Google e apaga do Apex na hora os dados do YouTube salvos desse canal: o nome e o ID do canal, os números, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Nada é apagado no YouTube, os vídeos já publicados continuam no canal, e as suas anotações ficam. Toque em Manter conectado para desistir."
               },
               "image": null
             },
@@ -41066,11 +41066,11 @@
         {
           "labels": {
             "en": [
-              "Yes, disconnect",
+              "Yes, disconnect and delete",
               "Keep connected"
             ],
             "pt": [
-              "Sim, desconectar",
+              "Sim, desconectar e apagar",
               "Manter conectado"
             ]
           },
@@ -43176,21 +43176,37 @@
             {
               "n": 2,
               "text": {
-                "en": "Read the line Nothing is connected yet. Apex only reads and posts on YOUR accounts.",
-                "pt": "Leia a linha Nada conectado ainda. O Apex só lê e publica nas SUAS contas."
+                "en": "Under Which social media do you have?, tick Facebook Page. Apex only reads and posts on YOUR accounts.",
+                "pt": "Em Quais redes sociais você tem?, marque Página do Facebook. O Apex só lê e publica nas SUAS contas."
               },
               "image": null
             },
             {
               "n": 3,
               "text": {
-                "en": "If you see the question How do you want to connect?, read the two choices. Connect Facebook and Instagram is for a business that has a Facebook Page: the Instagram account linked to the Page comes with it. Tap it. Facebook's own page opens.",
-                "pt": "Se aparecer a pergunta Como você quer conectar?, leia as duas escolhas. Conectar Facebook e Instagram é para uma empresa que tem Página do Facebook: o Instagram ligado à Página vem junto. Toque nela. A página do próprio Facebook abre."
+                "en": "Tick Instagram too. The button Connect Facebook and Instagram shows. Your Instagram comes with your Page when it is linked to it.",
+                "pt": "Marque também Instagram. O botão Conectar Facebook e Instagram aparece. O seu Instagram vem junto com a sua Página, se ele estiver ligado a ela."
               },
               "image": null
             },
             {
               "n": 4,
+              "text": {
+                "en": "If you are not sure, tap Is your Instagram linked to your Facebook Page? and read the answer. If it is not linked, use the guide Connect Instagram only.",
+                "pt": "Se você não tem certeza, toque em O seu Instagram está ligado à sua Página do Facebook? e leia a resposta. Se não estiver ligado, use o guia Conectar só o Instagram."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "Tap Connect Facebook and Instagram. Facebook's own page opens.",
+                "pt": "Toque em Conectar Facebook e Instagram. A página do próprio Facebook abre."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
               "text": {
                 "en": "Sign in to Facebook with the account that manages your business Page. On Facebook's screen you can refuse any permission.",
                 "pt": "Entre no Facebook com a conta que administra a Página da sua empresa. Na tela do Facebook você pode recusar qualquer permissão."
@@ -43198,7 +43214,7 @@
               "image": null
             },
             {
-              "n": 5,
+              "n": 7,
               "text": {
                 "en": "Choose your business Page and allow the permissions Facebook lists. Then Facebook sends you back to Apex.",
                 "pt": "Escolha a Página da sua empresa e aceite as permissões que o Facebook lista. Depois o Facebook leva você de volta ao Apex."
@@ -43206,7 +43222,7 @@
               "image": null
             },
             {
-              "n": 6,
+              "n": 8,
               "text": {
                 "en": "In Apex, under Choose your business's Facebook Page, tap your Page. The button shows the Page name, and the Instagram handle when an Instagram account is linked to it.",
                 "pt": "No Apex, em Escolha a página do Facebook da sua empresa, toque na sua Página. O botão mostra o nome da Página, e o nome de usuário do Instagram quando há uma conta do Instagram ligada a ela."
@@ -43214,10 +43230,10 @@
               "image": null
             },
             {
-              "n": 7,
+              "n": 9,
               "text": {
-                "en": "Wait for Connected. Your numbers now show on each card. New messages can take a little while to arrive.",
-                "pt": "Espere aparecer Conectado. Os seus números agora aparecem em cada cartão. As mensagens novas podem demorar um pouco para chegar."
+                "en": "Wait for Connected. Your numbers show on a card for each account, and a line below them names the connected account with a Disconnect button. New messages can take a little while to arrive.",
+                "pt": "Espere aparecer Conectado. Os seus números aparecem num cartão para cada conta, e uma linha embaixo deles mostra a conta conectada com o botão Desconectar. As mensagens novas podem demorar um pouco para chegar."
               },
               "image": null
             }
@@ -43241,13 +43257,21 @@
             {
               "n": 2,
               "text": {
+                "en": "If you see Facebook did not complete the connection, tap Connect Facebook and Instagram again. If it fails again, tell Apex support the line Step that failed.",
+                "pt": "Se aparecer O Facebook não concluiu a conexão, toque em Conectar Facebook e Instagram de novo. Se falhar outra vez, diga ao suporte do Apex a linha Etapa que falhou."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
                 "en": "If the list says Facebook listed no Page that you manage, sign in again with the account that manages the Page.",
                 "pt": "Se a lista disser O Facebook não listou nenhuma página que você administra, entre de novo com a conta que administra a Página."
               },
               "image": null
             },
             {
-              "n": 3,
+              "n": 4,
               "text": {
                 "en": "If a line says A permission is missing or Facebook asks you to connect again, tap Reconnect and accept all the permissions.",
                 "pt": "Se uma linha disser Falta uma permissão ou O Facebook pede que você conecte de novo, toque em Conectar de novo e aceite todas as permissões."
@@ -43255,10 +43279,18 @@
               "image": null
             },
             {
-              "n": 4,
+              "n": 5,
               "text": {
                 "en": "If a line says new messages do not arrive here yet, the connection needs a second look from Apex. Tell Apex support.",
                 "pt": "Se uma linha disser que as mensagens novas ainda não chegam aqui, a conexão precisa de uma nova olhada do Apex. Avise o suporte da Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "If a line says could not check, with GET and a status, tell Apex support and read them that line.",
+                "pt": "Se uma linha disser não foi possível verificar, com GET e um número, avise o suporte do Apex e leia essa linha para eles."
               },
               "image": null
             }
@@ -43309,7 +43341,19 @@
             ]
           },
           "section": "connect",
-          "step": 3
+          "step": 5
+        },
+        {
+          "labels": {
+            "pt": [
+              "O seu Instagram está ligado à sua Página do Facebook?"
+            ],
+            "en": [
+              "Is your Instagram linked to your Facebook Page?"
+            ]
+          },
+          "section": "connect",
+          "step": 4
         }
       ]
     },
@@ -43364,21 +43408,29 @@
             {
               "n": 2,
               "text": {
-                "en": "Tap Social, then Social numbers. Find the box YouTube connection.",
-                "pt": "Toque em Social e depois em Números sociais. Procure a caixa Conexão com o YouTube."
+                "en": "Tap Social, then Social numbers.",
+                "pt": "Toque em Social e depois em Números sociais."
               },
               "image": null
             },
             {
               "n": 3,
               "text": {
-                "en": "Read the three permissions Apex will ask Google for: see your channel and videos; see your channel's reports; upload the videos you schedule. Apex uploads only videos that you approve and schedule.",
-                "pt": "Leia as três permissões que o Apex vai pedir ao Google: ver o seu canal e os seus vídeos; ver os relatórios do seu canal; enviar os vídeos que você agenda. O Apex só envia vídeos que você aprova e agenda."
+                "en": "Under Which social media do you have?, tick YouTube. The button Connect YouTube shows.",
+                "pt": "Em Quais redes sociais você tem?, marque YouTube. O botão Conectar o YouTube aparece."
               },
               "image": null
             },
             {
               "n": 4,
+              "text": {
+                "en": "Tap What Apex asks for to read the three permissions Apex will ask Google for: see your channel and videos; see your channel's reports; upload the videos you schedule. Apex uploads only videos that you approve and schedule.",
+                "pt": "Toque em O que o Apex pede para ler as três permissões que o Apex vai pedir ao Google: ver o seu canal e os seus vídeos; ver os relatórios do seu canal; enviar os vídeos que você agenda. O Apex só envia os vídeos que você aprova e agenda."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
               "text": {
                 "en": "Tap Connect YouTube. Google's own page opens.",
                 "pt": "Toque em Conectar o YouTube. A página do próprio Google abre."
@@ -43386,7 +43438,7 @@
               "image": null
             },
             {
-              "n": 5,
+              "n": 6,
               "text": {
                 "en": "Sign in with the Google account that owns your channel. Leave all three options ticked. Tap Allow.",
                 "pt": "Entre com a conta do Google dona do seu canal. Deixe as três opções marcadas. Toque em Permitir."
@@ -43394,7 +43446,7 @@
               "image": null
             },
             {
-              "n": 6,
+              "n": 7,
               "text": {
                 "en": "Back in Apex, read Is this the channel you want to connect to Apex? Check the channel name.",
                 "pt": "De volta ao Apex, leia Este é o canal que você quer conectar ao Apex? Confira o nome do canal."
@@ -43402,7 +43454,7 @@
               "image": null
             },
             {
-              "n": 7,
+              "n": 8,
               "text": {
                 "en": "Tap Confirm this channel. Apex says YouTube connected. Posting is on for this channel: a video goes up only after you approve and schedule it.",
                 "pt": "Toque em Confirmar este canal. O Apex diz YouTube conectado. A postagem está ligada para este canal: cada vídeo só sobe depois que você aprova e agenda."
@@ -43410,7 +43462,7 @@
               "image": null
             },
             {
-              "n": 8,
+              "n": 9,
               "text": {
                 "en": "If it is the wrong channel, tap Cancel. Nothing is connected.",
                 "pt": "Se for o canal errado, toque em Cancelar. Nada é conectado."
@@ -43465,6 +43517,30 @@
                 "pt": "Se o canal disser o Google pede que você conecte de novo, toque em Conectar de novo. Os números e os envios ficam parados até lá."
               },
               "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "If the Post calendar says Use Reconnect in the connection panel above, open Social numbers and tap Reconnect. Leave all three options ticked, so Apex may upload the videos you schedule.",
+                "pt": "Se o Calendário de posts disser Use Conectar de novo no painel de conexão acima, abra Números sociais e toque em Conectar de novo. Deixe as três opções marcadas, para o Apex poder enviar os vídeos que você agenda."
+              },
+              "image": null
+            },
+            {
+              "n": 7,
+              "text": {
+                "en": "If a line says Posting is off for this channel, open the Post calendar and tick Posting is on for this account.",
+                "pt": "Se uma linha disser A postagem está desligada para este canal, abra o Calendário de posts e marque Postagem ligada para esta conta."
+              },
+              "image": null
+            },
+            {
+              "n": 8,
+              "text": {
+                "en": "If a line says could not check, with GET and a status, tell Apex support and read them that line.",
+                "pt": "Se uma linha disser não foi possível verificar, com GET e um número, avise o suporte do Apex e leia essa linha para eles."
+              },
+              "image": null
             }
           ]
         },
@@ -43486,8 +43562,8 @@
             {
               "n": 2,
               "text": {
-                "en": "Tap Yes, disconnect and delete. Apex takes back its permission at Google and deletes the channel numbers, reports, video list, scheduled videos and uploaded video files that no other post uses.",
-                "pt": "Toque em Sim, desconectar e apagar. O Apex retira a permissão no Google e apaga os números do canal, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa."
+                "en": "Apex asks Disconnect and delete? Tap Yes, disconnect and delete. Apex takes back its permission at Google and deletes now the channel numbers, reports, video list, scheduled videos and uploaded video files that no other post uses.",
+                "pt": "O Apex pergunta Desconectar e apagar? Toque em Sim, desconectar e apagar. O Apex retira a permissão no Google e apaga agora os números do canal, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa."
               },
               "image": null
             },
@@ -43498,11 +43574,31 @@
                 "pt": "Os vídeos já publicados continuam no seu canal. Você também pode remover o acesso do Apex na página de segurança do Google, pelo link Remover o acesso no Google."
               },
               "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "To change your mind, tap Keep it connected.",
+                "pt": "Para desistir, toque em Manter conectado."
+              },
+              "image": null
             }
           ]
         }
       ],
       "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "O que o Apex pede"
+            ],
+            "en": [
+              "What Apex asks for"
+            ]
+          },
+          "section": "connect",
+          "step": 4
+        },
         {
           "labels": {
             "pt": [
@@ -43513,7 +43609,179 @@
             ]
           },
           "section": "connect",
-          "step": 7
+          "step": 8
+        }
+      ]
+    },
+    {
+      "id": "social-connect-instagram-only",
+      "audience": "client",
+      "who": [
+        "owner"
+      ],
+      "feature": "social",
+      "title": {
+        "en": "Connect Instagram only",
+        "pt": "Conectar só o Instagram"
+      },
+      "summary": {
+        "en": "For a business with no Facebook Page: connect your Instagram account with your Meta business account, then disconnect any time. With a Facebook Page, see Connect Facebook and Instagram.",
+        "pt": "Para uma empresa sem Página do Facebook: conecte a sua conta do Instagram com a sua conta empresarial da Meta, e desconecte quando quiser. Com Página do Facebook, veja Conectar Facebook e Instagram."
+      },
+      "keywords": {
+        "en": [
+          "connect instagram only",
+          "no facebook page",
+          "instagram business account",
+          "meta business account",
+          "instagram"
+        ],
+        "pt": [
+          "conectar só o instagram",
+          "sem página do facebook",
+          "conta empresarial do instagram",
+          "conta empresarial da meta",
+          "instagram"
+        ]
+      },
+      "video": null,
+      "sections": [
+        {
+          "id": "connect",
+          "title": {
+            "en": "Connect",
+            "pt": "Conectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "In the menu, tap Social, then Social numbers.",
+                "pt": "No menu, toque em Social e depois em Números sociais."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Under Which social media do you have?, tick Instagram. Leave Facebook Page unticked. If you do have a Facebook Page, use the guide Connect Facebook and Instagram instead.",
+                "pt": "Em Quais redes sociais você tem?, marque Instagram. Deixe Página do Facebook sem marcar. Se você tem Página do Facebook, use o guia Conectar Facebook e Instagram."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "Tap Connect Instagram only. You sign in with your Meta business account, on Meta's own screen. Your Instagram account must be a business account.",
+                "pt": "Toque em Conectar só o Instagram. Você entra com a sua conta empresarial da Meta, na tela da própria Meta. A sua conta do Instagram precisa ser uma conta comercial."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
+              "text": {
+                "en": "Sign in and allow the permissions Meta lists. Then you come back to Apex.",
+                "pt": "Entre e aceite as permissões que a Meta lista. Depois você volta ao Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 5,
+              "text": {
+                "en": "In Apex, under Choose your business's Instagram account, tap your account. The button shows Instagram and your handle.",
+                "pt": "No Apex, em Escolha a conta do Instagram da sua empresa, toque na sua conta. O botão mostra Instagram e o seu nome de usuário."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
+              "text": {
+                "en": "Wait for Connected. With Instagram only, Apex shows your numbers and posts what you schedule. Messages and comments come only with Connect Facebook and Instagram.",
+                "pt": "Espere aparecer Conectado. Com só o Instagram, o Apex mostra os seus números e publica o que você agenda. As mensagens e os comentários vêm só com Conectar Facebook e Instagram."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "problems",
+          "title": {
+            "en": "If something is wrong",
+            "pt": "Se algo der errado"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "If a line says A permission is missing or asks you to connect again, tap Reconnect and accept all the permissions.",
+                "pt": "Se uma linha disser Falta uma permissão ou pedir que você conecte de novo, toque em Conectar de novo e aceite todas as permissões."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "If you see Instagram listed no account for this access, sign in again with the Meta business account that owns the Instagram account.",
+                "pt": "Se aparecer O Instagram não listou nenhuma conta para este acesso, entre de novo com a conta empresarial da Meta que é dona da conta do Instagram."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "If the button is missing and the line says Not available yet, Instagram only is not open for your business yet. Tell Apex support.",
+                "pt": "Se o botão não aparecer e a linha disser Ainda não disponível, o acesso só do Instagram ainda não está aberto para a sua empresa. Avise o suporte do Apex."
+              },
+              "image": null
+            }
+          ]
+        },
+        {
+          "id": "disconnect",
+          "title": {
+            "en": "Disconnect",
+            "pt": "Desconectar"
+          },
+          "steps": [
+            {
+              "n": 1,
+              "text": {
+                "en": "On the same screen, tap Disconnect.",
+                "pt": "Na mesma tela, toque em Desconectar."
+              },
+              "image": null
+            },
+            {
+              "n": 2,
+              "text": {
+                "en": "Apex asks Disconnect and delete? Tap Yes, disconnect and delete. Apex deletes the messages, comments, numbers, drafts, scheduled posts and uploaded files of this connection. This cannot be undone.",
+                "pt": "O Apex pergunta Desconectar e apagar? Toque em Sim, desconectar e apagar. O Apex apaga as mensagens, os comentários, os números, os rascunhos, os posts agendados e os arquivos enviados desta conexão. Isso não pode ser desfeito."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
+                "en": "To change your mind, tap Keep it connected. Posts already published stay on your Instagram.",
+                "pt": "Para desistir, toque em Manter conectado. Os posts já publicados continuam no seu Instagram."
+              },
+              "image": null
+            }
+          ]
+        }
+      ],
+      "buttons": [
+        {
+          "labels": {
+            "pt": [
+              "Conectar só o Instagram"
+            ],
+            "en": [
+              "Connect Instagram only"
+            ]
+          },
+          "section": "connect",
+          "step": 3
         }
       ]
     },
@@ -43570,13 +43838,21 @@
             {
               "n": 2,
               "text": {
-                "en": "At the top of a card you see the network and the account name.",
-                "pt": "No alto de um cartão você vê a rede e o nome da conta."
+                "en": "At the top of a card you see the network, the language of the account and its name.",
+                "pt": "No alto de um cartão você vê a rede, o idioma da conta e o nome dela."
               },
               "image": null
             },
             {
               "n": 3,
+              "text": {
+                "en": "The gray box says how the account is doing. Connected means Apex reads it. Collecting means Apex is still saving days, so there is not enough history to compare yet. The last line says when the numbers were updated.",
+                "pt": "A caixa cinza diz como a conta está. Conectado quer dizer que o Apex lê a conta. Coletando quer dizer que o Apex ainda está guardando os dias, e ainda não há histórico para comparar. A última linha diz quando os números foram atualizados."
+              },
+              "image": null
+            },
+            {
+              "n": 4,
               "text": {
                 "en": "The big numbers are the totals: followers and posts on Instagram, followers and likes on a Facebook Page, subscribers and views on YouTube. A number the platform did not give shows Not available, never 0.",
                 "pt": "Os números grandes são os totais: seguidores e publicações no Instagram, seguidores e curtidas em uma Página do Facebook, inscritos e visualizações no YouTube. Um número que a plataforma não deu aparece como Não disponível, nunca como 0."
@@ -43584,7 +43860,15 @@
               "image": null
             },
             {
-              "n": 4,
+              "n": 5,
+              "text": {
+                "en": "A YouTube card also shows YouTube's numbers for a period of dates, and a list called Recent videos. YouTube sends these reports 2 or 3 days late. YouTube numbers are never added to Instagram or Facebook.",
+                "pt": "O cartão do YouTube mostra também os números do YouTube para um período de datas, e uma lista chamada Vídeos recentes. O YouTube envia esses relatórios com 2 ou 3 dias de atraso. Os números do YouTube nunca são somados aos do Instagram ou do Facebook."
+              },
+              "image": null
+            },
+            {
+              "n": 6,
               "text": {
                 "en": "Under Recent posts, each post has its own numbers: views, reach, likes, comments, shares and saves. Instagram shows the other Story numbers only after 5 people view the Story.",
                 "pt": "Em Publicações recentes, cada publicação tem os seus números: visualizações, alcance, curtidas, comentários, envios e salvos. O Instagram mostra os outros números do story só depois que 5 pessoas o veem."
@@ -43592,7 +43876,7 @@
               "image": null
             },
             {
-              "n": 5,
+              "n": 7,
               "text": {
                 "en": "Tap Refresh now to read the newest numbers. Apex also saves them by itself every day.",
                 "pt": "Toque em Atualizar agora para ler os números mais novos. O Apex também salva os números sozinho todos os dias."
@@ -43657,13 +43941,21 @@
             {
               "n": 2,
               "text": {
+                "en": "If a pink bar shows, one account needs attention. It can say Needs reconnect, Not connected, A permission is missing, Webhook is not subscribed, No messages for 2 days or Blocked by Meta. For Needs reconnect, open Social numbers and tap Reconnect. For the others, tell Apex support.",
+                "pt": "Se aparecer uma barra rosa, uma conta precisa de atenção. Ela pode dizer Precisa reconectar, Não conectado, Falta uma permissão, Webhook não ligado, Sem mensagens há 2 dias ou Bloqueado pelo Meta. Para Precisa reconectar, abra Números sociais e toque em Conectar de novo. Nos outros casos, avise o suporte do Apex."
+              },
+              "image": null
+            },
+            {
+              "n": 3,
+              "text": {
                 "en": "Tap Channels to see one box for each account. Tap Mail to see every conversation in one list.",
                 "pt": "Toque em Canais para ver uma caixa para cada conta. Toque em Mensagens para ver todas as conversas numa só lista."
               },
               "image": null
             },
             {
-              "n": 3,
+              "n": 4,
               "text": {
                 "en": "Each row is one conversation. It shows the person, a preview and the time. A gold dot means it is unread.",
                 "pt": "Cada linha é uma conversa. Ela mostra a pessoa, uma prévia e a hora. Um ponto dourado significa que não foi lida."
@@ -43671,7 +43963,7 @@
               "image": null
             },
             {
-              "n": 4,
+              "n": 5,
               "text": {
                 "en": "Tap a conversation to open it. Opening it marks it as read.",
                 "pt": "Toque em uma conversa para abrir. Ao abrir, ela fica marcada como lida."
@@ -43835,8 +44127,8 @@
             {
               "n": 10,
               "text": {
-                "en": "The Schedule button names the channels and the time. Pressing it is your approval. Apex posts only what you scheduled, and only on accounts whose Posting box is ticked. If a post does not go out, open the Needs you list to see why.",
-                "pt": "O botão Agendar diz os canais e o horário. Apertar é a sua aprovação. O Apex só publica o que você agendou, e só em contas com a caixa Postagem marcada. Se um post não sair, abra a lista Precisa de você para ver o motivo."
+                "en": "The Schedule button names the channels and the time. Pressing it is your approval. Apex posts only what you scheduled, and only on accounts whose box Posting is on for this account is ticked. If a post does not go out, open the Needs you list to see why.",
+                "pt": "O botão Agendar diz os canais e o horário. Apertar é a sua aprovação. O Apex só publica o que você agendou, e só em contas em que Postagem ligada para esta conta está marcada. Se um post não sair, abra a lista Precisa de você para ver o motivo."
               },
               "image": null
             },
@@ -44563,6 +44855,7 @@
       },
       "guides": [
         "social-connect-facebook",
+        "social-connect-instagram-only",
         "social-connect-youtube",
         "social-numbers-client"
       ],

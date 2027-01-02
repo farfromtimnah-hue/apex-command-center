@@ -99,7 +99,7 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
 
 // ================================================================ A. every role against every guide
 {
-  const counts = { owner: 92, partner: 87, staff_finance: 69, staff: 60, seller: 44, lead: 14, alice: 166, rafa: 166, developer: 166, none: 2 };
+  const counts = { owner: 92, partner: 87, staff_finance: 69, staff: 60, seller: 44, lead: 14, alice: 167, rafa: 167, developer: 167, none: 2 };
   TOKENS.forEach((r) => {
     const got = idsFor(r);
     const core2 = allIds.filter((id) => core.guideVisibleTo(REAL.guides.find((g) => g.id === id), REAL.groups, r));
@@ -142,7 +142,7 @@ const publicIds = REAL.guides.filter((g) => (g.who || []).includes("public")).ma
   const f = W.helpFilterGuides(REAL, "seller", "admin");
   ok(f.guides.length === 44 && !("groups" in f) && f.guides.every((g) => !("who" in g)), "filterGuides for a seller: 44 guides, no groups, no who lists");
   ok(Object.keys(f.pages).every((k) => f.pages[k].guides.every((id) => f.guides.some((g) => g.id === id))), "the screen overviews list only visible guides");
-  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 101 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 65, "staff pick a side: 101 client guides (96 plus the 5 Social ones staff always see) or 65 admin guides");
+  ok(W.helpFilterGuides(REAL, "alice", "client").guides.length === 102 && W.helpFilterGuides(REAL, "alice", "admin").guides.length === 65, "staff pick a side: 102 client guides (96 plus the 6 Social ones staff always see) or 65 admin guides");
   ok(JSON.stringify(W.helpFilterGuides(REAL, "staff", "x").guides.map((g) => g.id)) === JSON.stringify(core.filterGuides(REAL, "staff", "x").guides.map((g) => g.id)), "parity: filterGuides agrees between the Worker and HelpCore");
 }
 
@@ -198,7 +198,7 @@ async function payload(key, query, extraHeaders, status, secret) {
   // staff
   const a = await payload("alice", "?lang=pt&audience=admin");
   const c = await payload("rafa", "?lang=pt&audience=client");
-  ok(a.json.audience === "admin" && a.json.guides.length === 65 && c.json.audience === "client" && c.json.guides.length === 101, "staff may ask for either side");
+  ok(a.json.audience === "admin" && a.json.guides.length === 65 && c.json.audience === "client" && c.json.guides.length === 102, "staff may ask for either side");
   const d = await payload("developer", "?lang=pt");
   ok(d.json.audience === "admin", "staff with no audience field start on the admin side");
   const sf = await payload("staff", "?lang=pt&audience=admin");
@@ -540,15 +540,15 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
 
 // ---- guides with a feature (client Social guides): only a login that has the feature sees them
 {
-  const SOC = ["social-connect-facebook", "social-connect-youtube", "social-numbers-client", "social-inbox-client", "social-post-calendar-client"];
+  const SOC = ["social-connect-facebook", "social-connect-instagram-only", "social-connect-youtube", "social-numbers-client", "social-inbox-client", "social-post-calendar-client"];
   const idsOf = (role, feats) => W.helpFilterGuides(REAL, role, "client", feats).guides.map((g) => g.id);
   const listed = { role: "client", client_id: "test-client-temp-001", login_role: "client" };
   const other = { role: "client", client_id: "c1", login_role: "client" };
   const partnerOfListed = { role: "client", client_id: "test-client-temp-001", login_role: "partner" };
-  ok(SOC.every((id) => REAL.guides.find((g) => g.id === id && g.feature === "social" && g.audience === "client")), "the five client Social guides carry feature social");
+  ok(SOC.every((id) => REAL.guides.find((g) => g.id === id && g.feature === "social" && g.audience === "client")), "the six client Social guides carry feature social");
   ok(JSON.stringify(W.helpViewerFeatures(listed)) === '["social"]', "the owner login of the listed business has the social feature");
   ok(W.helpViewerFeatures(other).length === 0 && W.helpViewerFeatures(partnerOfListed).length === 0 && W.helpViewerFeatures(null).length === 0 && W.helpViewerFeatures({ role: "alice" }).length === 0, "another business, a partner login, nobody and staff do not have the feature");
-  ok(SOC.every((id) => idsOf("owner", ["social"]).includes(id)), "an owner with the feature sees all five");
+  ok(SOC.every((id) => idsOf("owner", ["social"]).includes(id)), "an owner with the feature sees all six");
   ok(SOC.every((id) => !idsOf("owner", []).includes(id) && !idsOf("owner").includes(id) && !idsOf("owner", ["other"]).includes(id)), "an owner without the feature sees none of them, and no undefined list is a yes");
   ok(SOC.every((id) => !idsOf("partner", ["social"]).includes(id) && !idsOf("seller", ["social"]).includes(id) && !idsOf(null, ["social"]).includes(id)), "a partner, a seller and a signed out visitor never see them, even with the feature");
   const f = W.helpFilterGuides(REAL, "owner", "client", ["social"]);

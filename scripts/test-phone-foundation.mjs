@@ -623,6 +623,25 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   t("F4 ... and every later line says the fallback was already sent", w.logs.filter((l) => l.indexOf("answered late") === -1 && l.indexOf("stopped before d1_call_insert") !== -1).every((l) => l.indexOf("after the fallback message was already sent") !== -1) && txt.indexOf("stopped before d1_call_insert") !== -1, true);
 }
 
+// ================= voice OFF (PHONE_VOICE_ENABLED not set): every phone route answers safely =================
+{
+  const w = world(); delete w.env.PHONE_VOICE_ENABLED;
+  const s0 = Object.assign({}, w.db.stats);
+  const r = await w.call(1, MARIA);
+  t("OFF the voice route answers the short neutral message and Hangup, 200", [r.status, r.text.indexOf("cannot take your call") !== -1, r.text.indexOf("<Hangup/>") !== -1, r.reason.indexOf("voice_off") === 0], [200, true, true, true]);
+  t("OFF ... with zero database reads or writes and no call row", [w.db.stats.reads - s0.reads, w.db.stats.writes - s0.writes, calls(w)], [0, 0, 0]);
+  const un = await w.call(2, MARIA, null, { noSig: true });
+  t("OFF an unsigned request is still 403", un.status, 403);
+  const st = await w.status(99, "completed", 10);
+  t("OFF the status route ignores a call it does not know and writes nothing", [st.status, st.text.indexOf("0 rows") !== -1, w.db.stats.writes - s0.writes], [200, true, 0]);
+  const live = world(); delete live.env.PHONE_VOICE_ENABLED;
+  const rr = await live.call(1, MARIA);
+  t("OFF even a test business with everything else on hears only the refusal", [rr.reason.indexOf("voice_off") === 0, calls(live)], [true, 0]);
+  const oc = await P.apiCallsList({ db: w.env.DB, clientId: "some-other-business", owner: true, seller: null, log: () => {} }, {});
+  const os = await P.apiSettingsGet({ db: w.env.DB, clientId: "some-other-business", owner: true, seller: null, log: () => {} });
+  t("OFF the owner routes refuse a business that is not the test client (calls 403 saying 0 calls, settings add-on 0)", [oc.status, oc.body.error.indexOf("0 calls returned") !== -1, os.body.addon_on], [403, true, 0]);
+}
+
 // ================= M. No messages =================
 {
   const src = readFileSync(new URL("../worker/phone.mjs", import.meta.url), "utf8");
@@ -647,7 +666,7 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   const samples = ["+1 (407) 555-0142", "407-555-0142", "4075550142", "555-0142", "55-0142", "", null, undefined, 4075550142, "+55 11 91234-5678", "abc", "12345678901234"];
   t("M phoneKey and gmPhoneKey in worker/index.js agree on every sample", samples.map((s) => P.phoneKey(s)), samples.map((s) => gmKey(s)));
   t("M the voice routes are wired in the public section of fetch, with the signature function handed in", [workerSrc.indexOf('if (path === "/api/phone/voice")') > 0, workerSrc.indexOf('if (path === "/api/phone/status")') > 0], [true, true]);
-  t("M the 07:40 branch still holds only mcpPurge (test-connector-loghold pins it); the phone retention job is not wired there", workerSrc.indexOf("PHONE.retentionJob") === -1, true);
+  t("M the 07:40 branch calls the phone clean up once, after mcpPurge, only while PHONE_VOICE_ENABLED is 1 (test-connector-loghold pins the exact line)", /else \{ await mcpPurge\(env\); \}\s*if \(String\(env\.PHONE_VOICE_ENABLED \|\| ""\) === "1"\) \{ await phoneRetentionTick\(env, ctx\); \}\s*return;/.test(workerSrc), true);
 }
 
 // ================= N. Retention job =================

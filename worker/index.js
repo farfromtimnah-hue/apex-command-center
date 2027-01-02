@@ -71470,6 +71470,15 @@ async function phoneEdgeLimited(env, key) {
     return r.success === false;
 }
 
+// The phone add-on's daily clean up (at most 50 expired rows per table, never a bulk delete). Runs from the 07:40 branch only while
+// PHONE_VOICE_ENABLED is "1"; its own catch, so a failure never touches mcpPurge. Logs what it did.
+async function phoneRetentionTick(env, ctx) {
+    var run = PHONE.retentionJob(env.DB, new Date()).catch(function(e) {
+        console.log("phone retention failed: " + (e && e.message ? e.message : e) + " (0 rows changed)");
+    });
+    if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(run); } else { await run; }
+}
+
 async function handlePhoneVoice(request, env) {
     return PHONE.handleVoice(request, env, { signatureFn: twilioSignatureOk, edgeLimited: function(key) { return phoneEdgeLimited(env, key); } });
 }
@@ -81641,6 +81650,7 @@ export default {
         // the five minute tick.
         if (event && event.cron === MCP_LIMITS.purgeCron) {
             if (ctx && typeof ctx.waitUntil === "function") { ctx.waitUntil(mcpPurge(env)); } else { await mcpPurge(env); }
+            if (String(env.PHONE_VOICE_ENABLED || "") === "1") { await phoneRetentionTick(env, ctx); }
             return;
         }
         // The cron now ticks every 5 minutes (appointment reminders need it). The

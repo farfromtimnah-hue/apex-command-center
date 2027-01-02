@@ -8,7 +8,10 @@ import { PLAN, LEAD_SYNC_APP_ID, READS_REQUIRED, WRITES_REQUIRED } from "../work
 import { readFileSync } from "node:fs";
 
 const USER_TOKEN = "LEADSYNC-USER-TOKEN-FAKE-5";
-const SECRETS = [CLIENT_TOKEN, USER_TOKEN];
+const APP_SECRET = "APP-SECRET-FAKE-77aa";
+const APP_TOKEN = LEAD_SYNC_APP_ID + "|" + APP_SECRET;
+const ALL14 = PLAN.map((p) => p.permission);
+const SECRETS = [CLIENT_TOKEN, USER_TOKEN, APP_SECRET];
 const STAFF = "nicole@x.test";
 const TARGETS = { writesApproved: true, testPostId: CLIENT_PAGE + "_101", pageCommentIds: [CLIENT_PAGE + "_201", CLIENT_PAGE + "_202"], igMediaId: "17900000000000001", igCommentIds: ["17900000000000002", "17900000000000003"],
     pagePsid: "5000000000000001", igsid: "5000000000000002", postMessages: ["Apex test post 1", "Apex test post 2", "Apex test post 3", "Apex test post 4", "Apex test post 5"],
@@ -24,6 +27,7 @@ function fakeR2() {
 function world(o) {
     const x = o || {};
     const env = makeClientEnv({});
+    if (!x.noAppSecret) { env.META_APP_ID = LEAD_SYNC_APP_ID; env.META_APP_SECRET = APP_SECRET; }
     env.raw.exec("CREATE TABLE gm_meta_connections (client_id TEXT PRIMARY KEY, token_sealed TEXT NOT NULL, meta_business_id TEXT, meta_user_id TEXT, needs_reconnect INTEGER NOT NULL DEFAULT 0)");
     if (!x.noLeadRow) { env.raw.exec("INSERT INTO gm_meta_connections (client_id, token_sealed, meta_business_id, meta_user_id) VALUES ('" + CLIENT + "', 'sealed:" + USER_TOKEN + "', '9000000000000001', '8')"); }
     if (!x.noConnect) { connectClient(env, CLIENT, {}); }
@@ -32,18 +36,26 @@ function world(o) {
     const ops = { d1: 0, r2: 0, fetch: 0, d1Writes: [], opened: 0 };
     const rawDb = env.DB;
     env.DB = { prepare: (sql) => { if (!/^\s*select/i.test(sql)) { ops.d1Writes.push(sql.slice(0, 60)); } const st = rawDb.prepare(sql); const wrap = (fn) => async () => { ops.d1++; return fn(); }; return { bind: (...b) => { const s2 = st.bind(...b); return { first: wrap(() => s2.first()), all: wrap(() => s2.all()), run: wrap(() => s2.run()) }; } }; }, batch: rawDb.batch };
-    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
+    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, scopePage: null, scopeUser: null, debugFail: null, debugFailUser: false, declinedUser: null, permsFail: false, debugData: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
     const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, headers: { get: () => null } });
     const fetch = async (url, init) => {
         ops.fetch++;
         const u = new URL(url); const path = u.pathname.replace(/^\/v\d+\.\d+/, ""); const method = (init && init.method) || "GET"; const auth = init.headers.Authorization;
         meta.calls.push({ method, path, auth, url: String(url), query: Object.fromEntries(u.searchParams), body: init.body ? String(init.body) : null });
         const isUser = auth === "Bearer " + USER_TOKEN;
+        if (path === "/debug_token") {
+            if (auth !== "Bearer " + APP_TOKEN) { return reply({ error: { code: 190, message: "debug_token needs the app token, got " + auth, type: "OAuthException" } }, 400); }
+            if (meta.debugFail || (meta.debugFailUser && u.searchParams.get("input_token") === USER_TOKEN)) { return reply({ error: { code: 190, message: "debug_token refused", type: "OAuthException", fbtrace_id: "DBG1" } }, 400); }
+            const inputIsUser = u.searchParams.get("input_token") === USER_TOKEN;
+            const sc = inputIsUser ? (meta.scopeUser || ALL14) : (meta.scopePage || ALL14);
+            return reply({ data: Object.assign({ app_id: LEAD_SYNC_APP_ID, is_valid: true, scopes: sc, expires_at: 1900000000 }, meta.debugData || {}) });
+        }
         if (auth !== "Bearer " + CLIENT_TOKEN && !isUser) { return reply({ error: { code: 190, message: "Invalid OAuth access token " + auth, type: "OAuthException" } }, 400); }
         const key = method + " " + path;
         if (meta.rate && meta.rate.test(key)) { return reply({ error: { code: 4, message: "Application request limit reached", type: "OAuthException", fbtrace_id: "RL1" } }, 400); }
         if (meta.fail && meta.fail.test(key)) { return reply({ error: { code: 10, message: "Fake failure for " + key + " using " + auth, type: "OAuthException", fbtrace_id: "TRACE9" } }, 400); }
         const list = (n) => ({ data: Array.from({ length: n }, (_, i) => ({ id: "x" + i })) });
+        if (key === "GET /me/permissions") { if (!isUser || meta.permsFail) { return reply({ error: { code: 100, message: "perms refused", type: "OAuthException" } }, 400); } return reply({ data: (meta.scopeUser || ALL14).map((n) => ({ permission: n, status: "granted" })).concat((meta.declinedUser || []).map((n) => ({ permission: n, status: "declined" }))) }); }
         if (key === "GET /me") { return reply(isUser ? { id: "8" } : { id: meta.meId }); }
         if (key === "GET /app") { return reply({ id: isUser ? meta.userAppId : meta.appId }); }
         if (key === "GET /me/accounts" || key === "GET /me/businesses") { return isUser ? reply(list(2)) : reply({ error: { code: 100, message: "needs user token", type: "OAuthException" } }, 400); }
@@ -76,6 +88,8 @@ function world(o) {
     const ledgerObj = () => { const v = r2.map.get(LEDGER_KEY); return v ? JSON.parse(v) : null; };
     return { env, r2, ops, meta, send, ledgerObj, run: (body, extra) => send("run", STAFF, Object.assign({ test_client: CLIENT }, body || {}), extra) };
 }
+// a custom fetch for a test, with the two scope reads answered the normal way (the runner reads the granted scopes before any counted call)
+const withScopes = (inner) => async (u, i) => { if (/\/debug_token/.test(u)) { return { ok: true, status: 200, json: async () => ({ data: { app_id: LEAD_SYNC_APP_ID, is_valid: true, scopes: ALL14 } }), headers: { get: () => null } }; } return inner(u, i); };
 const secretFree = (text) => SECRETS.every((s) => !String(text).includes(s)) && !/\bEA[A-Za-z0-9]{25,}\b/.test(String(text));
 const DONE_ALL = (j) => j && j.done_count === PLAN.length;
 async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < (max || 90); i++) { const r = await w.run(body); all.push(r); if (!r.json || r.status !== 200 || DONE_ALL(r.json) || (r.json.run && !r.json.run.graph_calls)) { break; } } return all; }
@@ -143,7 +157,7 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
     t("the ledger records UTC and Eastern times for the last call of every permission", last.json.summary.every((r) => /UTC$/.test(r.last_call_utc) && /E[SD]T$/.test(r.last_call_eastern)), true);
     const callsBefore = w.meta.calls.length;
     const again = await w.run({ targets: TARGETS, writes: true });
-    t("a run after everything is done makes only the 2 or 3 setup checks and repeats no permission", [again.status, again.json.run.counted_calls, w.meta.calls.length - callsBefore <= 3, again.json.done_count], [200, 0, true, 14]);
+    t("a run after everything is done makes only the setup checks (at most 5: /me, /app and debug_token for each token) and repeats no permission", [again.status, again.json.run.counted_calls, w.meta.calls.length - callsBefore <= 5, again.json.done_count], [200, 0, true, 14]);
     t("the one screen table is in the answer and says 14 of 14", [last.json.table.includes("14 of 14 permissions at the full count"), last.json.table.split("\n").length <= 24], [true, true]);
     const led = await w.send("ledger", STAFF);
     t("the ledger route answers the summary, the table and the failures list as JSON", [led.status, led.json.done_count, Array.isArray(led.json.failures), led.json.table === last.json.table || led.json.table.includes("14 of 14")], [200, 14, true, true]);
@@ -157,7 +171,8 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
     // secrets
     const everything = runs.map((r) => r.text).join("\n") + led.text + txt.text + JSON.stringify(lg) + logged.join("\n");
     t("no token appears in any answer, in the stored ledger object or in any log line", secretFree(everything), true);
-    t("no token was ever sent in an address, only in the Authorization header", w.meta.calls.every((c) => !/access_token|token/i.test(c.url)), true);
+    t("no token was ever sent in an address, only in the Authorization header (except Meta's own debug_token form, see the next line)", w.meta.calls.filter((c) => c.path !== "/debug_token").every((c) => !/access_token|token/i.test(c.url)), true);
+    t("GET /debug_token carries the token being inspected as input_token (Meta's documented form) and nothing else secret in the address: no access_token, no app secret, no app token", w.meta.calls.filter((c) => c.path === "/debug_token").every((c) => Object.keys(c.query).join() === "input_token" && !/access_token|APP-SECRET|\|/.test(c.url) && c.auth === "Bearer " + APP_TOKEN), true);
     t("no D1 write of any kind happened (the ledger is in R2, the database was only read)", w.ops.d1Writes, []);
     t("the ledger object is small", JSON.stringify(lg).length < 250000, true);
     t("the user token was used for pages_show_list and business_management, the Page token for the rest",
@@ -293,11 +308,11 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
     const lines = logged.slice(n0).join("\n");
     t("the log names the failing call, HTTP status and Meta code, and the problems", [/FAIL read_insights \[page\/insights follows\].*HTTP 400 code 10/.test(lines), /problems: read_insights/.test(lines)], [true, true]);
     const w2 = world(); const f0 = w2.meta;
-    const r2 = await w2.run({ targets: TARGETS, only: ["pages_read_engagement"] }, { deps: { fetch: async (u, i) => { if (/published_posts/.test(u)) { return { ok: false, status: 400, json: async () => ({ error: { code: 10, message: 'bad access_token=abc" trailing', type: "X" } }), headers: { get: () => null } }; } return w2.ops && (await (async () => ({ ok: true, status: 200, json: async () => (/\/me\?/.test(u) ? { id: CLIENT_PAGE } : /\/app\?/.test(u) ? { id: LEAD_SYNC_APP_ID } : { data: [{ id: "1" }] }), headers: { get: () => null } }))()); } } });
+    const r2 = await w2.run({ targets: TARGETS, only: ["pages_read_engagement"] }, { deps: { fetch: withScopes(async (u, i) => { if (/published_posts/.test(u)) { return { ok: false, status: 400, json: async () => ({ error: { code: 10, message: 'bad access_token=abc" trailing', type: "X" } }), headers: { get: () => null } }; } return w2.ops && (await (async () => ({ ok: true, status: 200, json: async () => (/\/me\?/.test(u) ? { id: CLIENT_PAGE } : /\/app\?/.test(u) ? { id: LEAD_SYNC_APP_ID } : { data: [{ id: "1" }] }), headers: { get: () => null } }))()); }) } });
     t("a quote after access_token= in Meta's text still gives a valid answer with counts", [r2.status, r2.json && r2.json.summary.find((x) => x.permission === "pages_read_engagement").failures], [200, 1]);
     void f0;
     const w3 = world();
-    const r3 = await w3.run({ targets: TARGETS, writes: true, only: ["pages_manage_posts"] }, { deps: { fetch: async (u, i) => { if (/\/feed$/.test(u)) { throw new Error("timeout"); } return { ok: true, status: 200, json: async () => (/\/me\?/.test(u) ? { id: CLIENT_PAGE } : /\/app\?/.test(u) ? { id: LEAD_SYNC_APP_ID } : { data: [] }), headers: { get: () => null } }; } } });
+    const r3 = await w3.run({ targets: TARGETS, writes: true, only: ["pages_manage_posts"] }, { deps: { fetch: withScopes(async (u, i) => { if (/\/feed$/.test(u)) { throw new Error("timeout"); } return { ok: true, status: 200, json: async () => (/\/me\?/.test(u) ? { id: CLIENT_PAGE } : /\/app\?/.test(u) ? { id: LEAD_SYNC_APP_ID } : { data: [] }), headers: { get: () => null } }; }) } });
     t("a write that times out is reported as outcome UNKNOWN and is not retried", [r3.json.problems.some((p) => /outcome is UNKNOWN/.test(p)), r3.json.calls_this_run.length], [true, 1]);
 }
 
@@ -354,7 +369,7 @@ const IG_MEDIA_GET = "GET /" + CLIENT_IG + "/media";
 }
 {   // a request budget too small for the media read pauses instead of failing
     const w = world();
-    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"], max_calls: 4 });
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"], max_calls: 6 });
     t("budget too small for the media read: paused with a run-again note, no failure, no comments read", [/paused: this request's call budget is used before igMediaId could be read/.test(r.json.run.stopped || ""), r.json.problems.length, w.meta.calls.some((c) => /\/comments$/.test(c.path))], [true, 0, false]);
 }
 
@@ -462,6 +477,74 @@ const getsTo = (w, re) => w.meta.calls.filter((c) => c.method === "GET" && re.te
     t("every run stayed inside the request limits", last.subrequests < 50 && last.json.run.graph_calls <= CALLS_MAX, true);
 }
 
+// ============ 4e. granted scopes: read for both tokens, recorded as names only, and a permission without its scope is never called or credited =========
+const counted = (w) => w.ledgerObj().events.filter((e) => e.type === "call" && e.counted).length;
+{   // scopes present
+    const w = world();
+    const r = await w.run({ targets: TARGETS, only: ["pages_show_list", "pages_read_engagement"], pace_ms: 0 });
+    const lg = w.ledgerObj();
+    t("both tokens' scopes are read before any counted call and the NAMES are stored in the ledger (14 each, source debug_token)", [lg.scopes.page.names.length, lg.scopes.user.names.length, lg.scopes.page.source, lg.scopes.page.names.includes("pages_manage_posts")], [14, 14, "debug_token", true]);
+    t("the ledger route shows them as JSON and in the text format", [(await w.send("ledger", STAFF)).json.scopes.page.count, /Granted scopes, page token: 14 \(pages_show_list/.test((await w.send("ledger", STAFF, undefined, { query: "format=text" })).text), /Granted scopes, user token: 14/.test((await w.send("ledger", STAFF, undefined, { query: "format=text" })).text)], [14, true, true]);
+    const dbg = w.meta.calls.filter((c) => c.path === "/debug_token");
+    t("debug_token is asked once per token with the app token in the Authorization header; the app secret and the app token never appear in an answer, the ledger or a log", [dbg.length, dbg.every((c) => c.auth === "Bearer " + APP_TOKEN), secretFree(r.text + JSON.stringify(lg) + logged.join("\n")), !(r.text + JSON.stringify(lg) + logged.join("\n")).includes(APP_TOKEN)], [2, true, true, true]);
+    t("the scope reads came before the first counted call", w.meta.calls.findIndex((c) => c.path === "/debug_token") < w.meta.calls.findIndex((c) => /published_posts|me\/accounts/.test(c.path)), true);
+}
+{   // scope absent: refused before any counted call, with the counts and the missing name
+    const w = world(); w.meta.scopePage = ALL14.filter((n) => n !== "pages_manage_posts");
+    const r = await w.run({ targets: TARGETS, only: ["pages_manage_posts", "pages_read_engagement"], limit: 2, writes: true, pace_ms: 0 });
+    const pr = problemsOf(r);
+    t("a scope absent from the page token: refused, the message names the permission, the token kind, how many scopes it holds and the missing name", [/pages_manage_posts NOT counted: the page token was granted 13 scopes \(pages_show_list, .*\); pages_manage_posts is absent; no call was made/.test(pr), r.json.ok], [true, false]);
+    t("no call was made for it (no /feed write) and the other permission still ran", [posted(w).length, w.meta.calls.some((c) => /published_posts$/.test(c.path))], [0, true]);
+    t("the ledger carries the refusal as BLOCKED and the run did not stop for the other permissions", [r.json.summary.find((x) => x.permission === "pages_manage_posts").state.startsWith("BLOCKED"), r.json.summary.find((x) => x.permission === "pages_read_engagement").calls_made > 0], [true, true]);
+}
+{   // earlier counts made while the scope was absent are shown as not credited
+    const w = world(); w.meta.scopePage = ALL14.filter((n) => n !== "instagram_basic");
+    const stats = {}; for (const p of PLAN) { stats[p.permission] = { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }; }
+    Object.assign(stats.instagram_basic, { made: 25, rOk: 25, rMade: 25 });
+    const evs = Array.from({ length: 3 }, (_, i) => ({ type: "call", permission: "instagram_basic", kind: "read", counted: true, ok: true, step: "ig/media", ts: T0 + i }));
+    w.r2.map.set(LEDGER_KEY, JSON.stringify({ v: 1, business: CLIENT, created_at_ms: T0, updated_at_ms: T0, lock: null, stats, events: evs, failures: [], runs: [] }));
+    const before = (await w.send("ledger", STAFF)).json.summary.find((x) => x.permission === "instagram_basic");
+    t("old ledger (no scopes field): loads, 25 reads credited, scopes not read yet", [before.done_reads, before.not_credited_reads, (await w.send("ledger", STAFF)).json.scopes], [25, 0, { page: null, user: null }]);
+    const r = await w.run({ targets: TARGETS, only: ["instagram_basic"], pace_ms: 0 });
+    const row = r.json.summary.find((x) => x.permission === "instagram_basic");
+    t("the scope is absent now: the 25 earlier reads are NOT CREDITED (0 done, 25 not credited), not done, shown in the table, and the history is kept", [row.done_reads, row.not_credited_reads, row.done, /instagram_basic: 25 reads and 0 writes made while the token lacked this scope are NOT CREDITED/.test(r.json.table), w.ledgerObj().events.filter((e) => e.type === "call" && e.permission === "instagram_basic").length], [0, 25, false, true, 3]);
+    t("and it made no call for it", w.meta.calls.some((c) => /\/media$|\/stories$/.test(c.path) && c.method === "GET"), false);
+    w.meta.scopePage = null;
+    const r2 = await w.run({ targets: TARGETS, only: ["instagram_basic"], pace_ms: 0 });
+    const row2 = r2.json.summary.find((x) => x.permission === "instagram_basic");
+    t("once the token holds the scope the run counts again from 0 credited (the 25 old reads stay not credited)", [row2.not_credited_reads, row2.done_reads > 0, row2.done], [25, true, false]);
+}
+{   // a user scope missing
+    const w = world(); w.meta.scopeUser = ALL14.filter((n) => n !== "business_management");
+    const r = await w.run({ targets: TARGETS, only: ["business_management", "pages_show_list"], limit: 2, pace_ms: 0 });
+    t("a scope absent from the USER token names the user token and 13 scopes; the user token permission that is held still runs", [/business_management NOT counted: the user token was granted 13 scopes/.test(problemsOf(r)), w.meta.calls.some((c) => c.path === "/me/accounts"), w.meta.calls.some((c) => c.path === "/me/businesses")], [true, true, false]);
+}
+{   // debug_token fails
+    const w = world(); w.meta.debugFail = true;
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("debug_token failing for the page token: 502, the step, the call, HTTP status, Meta code and item count; nothing counted", [r.status, r.json.step, /GET \/debug_token -> HTTP 400, Meta code 190, 0 items: debug_token refused; no counted call was made/.test(r.json.error), counted(w), r.json.counts.counted_calls], [502, "granted scopes of the page token", true, 0, 0]);
+    t("the failure is in the ledger with its code and the app token is nowhere", [w.ledgerObj().failures.some((f) => f.step === "granted scopes of the page token" && f.errorCode === 190 && f.httpStatus === 400), secretFree(r.text + JSON.stringify(w.ledgerObj()) + logged.join("\n"))], [true, true]);
+}
+{   // the user token: debug_token fails, /me/permissions answers
+    const w = world(); w.meta.debugFailUser = true; w.meta.declinedUser = ["read_insights"]; w.meta.scopeUser = ALL14.filter((n) => n !== "read_insights");
+    const r = await w.run({ targets: TARGETS, only: ["pages_show_list"], pace_ms: 0 });
+    const lg = w.ledgerObj();
+    t("user token debug_token failing falls back to /me/permissions: the granted names and the declined names are stored, source says so", [r.status, lg.scopes.user.source, lg.scopes.user.count, lg.scopes.user.declined, lg.scopes.page.source], [200, "me/permissions", 13, ["read_insights"], "debug_token"]);
+    const f = world(); f.meta.debugFailUser = true; f.meta.permsFail = true;
+    const rf = await f.run({ targets: TARGETS, only: ["pages_show_list"], pace_ms: 0 });
+    t("both fail for the user token: 502 naming both calls with status, code and item count; nothing counted", [rf.status, rf.json.step, /GET \/debug_token -> HTTP 400, Meta code 190, 0 items.*fallback GET \/me\/permissions -> HTTP 400, Meta code 100, 0 items/.test(rf.json.error), counted(f)], [502, "granted scopes of the user token", true, 0]);
+}
+{   // empty scope list, invalid token, no app secret
+    const w = world(); w.meta.scopePage = [];
+    const r = await w.run({ targets: TARGETS, pace_ms: 0 });
+    t("an empty scope list is refused, never accepted silently: 409 names the step and says 0 scopes; nothing counted", [r.status, r.json.step, /EMPTY scope list \(0 scopes, source debug_token\)/.test(r.json.error), counted(w)], [409, "granted scopes of the page token", true, 0]);
+    const v = world(); v.meta.debugData = { is_valid: false };
+    const rv = await v.run({ targets: TARGETS, pace_ms: 0 });
+    t("a token debug_token calls not valid is refused with the step; nothing counted", [rv.status, /is not valid/.test(rv.json.error), counted(v)], [502, true, 0]);
+    const n = world({ noAppSecret: true });
+    const rn = await n.run({ targets: TARGETS, pace_ms: 0 });
+    t("no app secret in the Worker: 409 \"granted scopes\", says which settings are missing, no debug_token call, nothing counted", [rn.status, rn.json.step, /META_APP_ID or SOCIAL_CLIENT_META_APP_ID/.test(rn.json.error), n.meta.calls.some((c) => c.path === "/debug_token"), counted(n)], [409, "granted scopes", true, false, 0]);
+}
 // ============ 5. static checks ============================================================================================================================
 {
     const src = readFileSync(new URL("../worker/social-meta-calls-routes.mjs", import.meta.url), "utf8");

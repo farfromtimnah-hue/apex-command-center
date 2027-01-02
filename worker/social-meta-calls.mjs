@@ -183,7 +183,7 @@ export function makeScrub(secrets) {
 export class Stats {
     constructor() { this.stats = new Map(); this.found = {}; }
     stat(perm) {
-        if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
+        if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, ncR: 0, ncW: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
         return this.stats.get(perm);
     }
     apply(ev) {
@@ -196,6 +196,7 @@ export class Stats {
             if (ev.ok) { if (ev.counted && ev.kind === "read") { s.rOk++; } if (ev.counted && ev.kind === "write") { s.wOk++; } if (ev.empty) { s.empty++; } }
             else { s.failed++; s.lastFail = ev; }
         } else if (ev.type === "blocked" && ev.permission) { this.stat(ev.permission).blocked = ev.reason; }
+        else if (ev.type === "scope_missing" && ev.permission) { const s = this.stat(ev.permission); s.ncR = ev.ncR || 0; s.ncW = ev.ncW || 0; }
         else if (ev.type === "found" && FOUND_KEYS.includes(ev.key)) {
             const ids = Array.isArray(ev.value) ? ev.value : [ev.value];
             if (ids.length && ids.every((v) => typeof v === "string" && ID.test(v))) {
@@ -209,7 +210,10 @@ export class Stats {
 }
 
 export function required(p) { return { r: p.reads.length ? READS_REQUIRED : 0, w: p.write ? WRITES_REQUIRED : 0 }; }
-export function isDone(led, p) { const s = led.stat(p.permission), q = required(p); return s.rOk >= q.r && s.wOk >= q.w; }
+// What counts: successful calls minus those made while the token did not hold the permission's scope ("not credited": they stay in the
+// history, never in the totals). An old ledger has no such marks, so its counts are all credited until the scopes are read.
+export function credited(s) { return { r: Math.max(0, s.rOk - (s.ncR || 0)), w: Math.max(0, s.wOk - (s.ncW || 0)) }; }
+export function isDone(led, p) { const s = led.stat(p.permission), q = required(p), c = credited(s); return c.r >= q.r && c.w >= q.w; }
 export function stateOf(led, p) {
     const s = led.stat(p.permission);
     let state = isDone(led, p) ? "DONE" : s.blocked ? "BLOCKED" : s.made ? "PARTIAL" : "NOT STARTED";
@@ -224,7 +228,7 @@ export function remaining(led) {
     let reads = 0, writes = 0, calls = 0;
     for (const p of PLAN) {
         const s = led.stat(p.permission), q = required(p);
-        const r = Math.max(0, q.r - s.rOk), w = Math.max(0, q.w - s.wOk);
+        const c = credited(s), r = Math.max(0, q.r - c.r), w = Math.max(0, q.w - c.w);
         reads += r; writes += w; calls += r + w * (p.write && p.write.calls ? p.write.calls : 1);
     }
     return { reads, writes, calls };
@@ -240,7 +244,8 @@ export function table(led) {
         const f = (r, w) => (r ? r + "r" : "") + (r && w ? "+" : "") + (w ? w + "w" : "");
         const state = stateOf(led, p);
         const last = s.last ? shortText(s.last, "UTC") + " UTC | " + shortText(s.last, "America/New_York") + " ET" : "-";
-        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(s.rOk, s.wOk).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(34) + state);
+        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(credited(s).r, credited(s).w).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(34) + state);
+        if (s.ncR || s.ncW) { notes.push(p.permission + ": " + (s.ncR || 0) + " reads and " + (s.ncW || 0) + " writes made while the token lacked this scope are NOT CREDITED (kept in the history only)"); }
         if (s.blocked) { notes.push(p.permission + ": " + s.blocked); }
         else if (s.lastFail && !isDone(led, p)) { notes.push(p.permission + ": last failure code " + s.lastFail.errorCode + ", " + s.lastFail.errorMessage); }
     }
@@ -257,7 +262,7 @@ export function summaryRows(led) {
     return PLAN.map((p) => {
         const s = led.stat(p.permission), q = required(p), lf = s.lastFail;
         return {
-            permission: p.permission, required_reads: q.r, required_writes: q.w, done_reads: s.rOk, done_writes: s.wOk, calls_made: s.made, failures: s.failed,
+            permission: p.permission, required_reads: q.r, required_writes: q.w, done_reads: credited(s).r, done_writes: credited(s).w, not_credited_reads: s.ncR || 0, not_credited_writes: s.ncW || 0, calls_made: s.made, failures: s.failed,
             done: isDone(led, p), state: stateOf(led, p), blocked: s.blocked || null,
             last_call_utc: s.last ? utcText(s.last) : null, last_call_eastern: s.last ? easternText(s.last) : null,
             last_failure: lf ? { step: lf.step, method: lf.method, endpoint: lf.endpoint, http_status: lf.httpStatus, meta_code: lf.errorCode, meta_subcode: lf.errorSubcode || null, meta_type: lf.errorType || null, message: lf.errorMessage, fbtrace: lf.fbtrace || null, at_utc: lf.tsUtc, at_eastern: lf.tsEastern } : null
@@ -387,6 +392,9 @@ export async function runPermissions(x) {
         for (const n of f.need) {
             if (!targets[n]) { return { refuse: lead + (n === "igId" ? "the test client has no connected Instagram account (igId is missing; 0 media read)" : n + " is missing (0 items read)") }; }
         }
+        if (x.scopes && Array.isArray(x.scopes.page) && !x.scopes.page.includes(f.perm)) {
+            return { refuse: lead + "the read that finds it belongs to " + f.perm + ", which the page token was not granted (" + x.scopes.page.length + " scopes held); no call was made; nothing invented" };
+        }
         let res = seen[key];
         if (!res) {
             if (x.budget && x.budget.calls < 2) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
@@ -412,9 +420,16 @@ export async function runPermissions(x) {
     for (const p of PLAN) {
         if (x.only && !x.only.includes(p.permission)) { continue; }
         if (paused) { break; }
-        if (isDone(led, p)) { continue; }
         const s = led.stat(p.permission), q = required(p);
         const tokenKind = p.token === "user" && tokens.user ? "user" : "page";
+        // the scope gate: a permission the token of its kind was not granted is never called and never counted (x.scopes = { page, user }, lists of names, or absent)
+        const grantedNames = x.scopes && x.scopes[tokenKind];
+        if (Array.isArray(grantedNames) && !grantedNames.includes(p.permission)) {
+            const why = p.permission + " NOT counted: the " + tokenKind + " token was granted " + grantedNames.length + " scopes (" + (grantedNames.join(", ") || "none") + "); " + p.permission + " is absent; no call was made; reconnect through the login that asks for it";
+            led.add({ type: "scope_missing", permission: p.permission, tokenKind, ncR: s.rOk, ncW: s.wOk, missing: p.permission, granted: grantedNames.length });
+            led.add({ type: "blocked", permission: p.permission, reason: why }); problems.push(p.permission + ": " + why); x.err("REFUSED " + why); continue;
+        }
+        if (isDone(led, p)) { continue; }
         const token = tokenKind === "user" ? tokens.user : tokens.page;
         if (s.failed >= MAX_FAILURES_PER_PERMISSION && !x.moreFailures) {
             const why = s.failed + " failures already in the ledger (cap " + MAX_FAILURES_PER_PERMISSION + "); read them, fix the cause, then allow more failures";
@@ -422,7 +437,7 @@ export async function runPermissions(x) {
         }
         let thisRun = 0, consecutive = 0, rateHits = 0, stop = null;
         for (const kind of ["read", "write"]) {
-            const need = kind === "read" ? q.r - s.rOk : q.w - s.wOk;
+            const need = kind === "read" ? q.r - credited(s).r : q.w - credited(s).w;
             if (need <= 0) { continue; }
             if (kind === "write" && !x.writesOn) {
                 stop = "writes not enabled (needs writes on and writesApproved true in the targets); " + need + " writes not made"; break;
@@ -448,7 +463,7 @@ export async function runPermissions(x) {
                 fail: (step, message) => { api.last = step; x.err("FAIL " + p.permission + " [" + step + "] " + scrub(message) + " | made " + led.stat(p.permission).made + ", failed " + (led.stat(p.permission).failed + 1)); led.add({ type: "call", permission: p.permission, kind, counted: true, step, method: "-", endpoint: "-", tokenKind, ok: false, httpStatus: 0, errorCode: null, errorMessage: message }); return { ok: false, status: 0, code: null, message }; },
                 call: async (spec) => { api.last = spec.step; return doCall(p.permission, kind, tokenKind, token, spec); }
             };
-            while ((kind === "read" ? q.r - s.rOk : q.w - s.wOk) > 0) {
+            while ((kind === "read" ? q.r - credited(s).r : q.w - credited(s).w) > 0) {
                 if (x.limit && thisRun >= x.limit) { stop = "paused at the limit of " + x.limit + " counted calls per permission"; break; }
                 if (x.budget) {
                     const perWrite = p.write && p.write.calls ? p.write.calls : 1;

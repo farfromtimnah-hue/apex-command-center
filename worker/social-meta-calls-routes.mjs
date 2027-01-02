@@ -32,6 +32,7 @@
 
 import { remaining, TEST_BUSINESS, LEAD_SYNC_APP_ID, DEFAULT_GRAPH_BASE, PLAN, Stats, makeScrub, utcText, easternText, isDone, table, summaryRows, graph, validateTargets, runPermissions } from "./social-meta-calls.mjs";
 import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
+import { clientMetaApp } from "./social-meta.mjs";
 
 export const LEDGER_KEY = "meta-call-ledger/" + TEST_BUSINESS + ".json";
 export const ROUTE = "/api/bs/social/meta-calls";
@@ -46,7 +47,7 @@ const kindOf = (e) => String((e && e.name) || "Error").replace(/[^A-Za-z0-9_]/g,
 class WorkerLedger extends Stats {
     constructor(now, scrub) {
         super();
-        this.now = now; this.scrub = scrub; this.events = []; this.failures = []; this.runs = []; this.lock = null; this.thisRun = []; this.runCalls = [];
+        this.now = now; this.scrub = scrub; this.events = []; this.failures = []; this.runs = []; this.lock = null; this.scopes = {}; this.thisRun = []; this.runCalls = [];
         this.createdAt = now(); this.updatedAt = now();
     }
     static from(obj, now, scrub) {
@@ -54,7 +55,7 @@ class WorkerLedger extends Stats {
         if (!obj) { return l; }
         l.load(obj.stats);
         l.events = Array.isArray(obj.events) ? obj.events : []; l.failures = Array.isArray(obj.failures) ? obj.failures : []; l.runs = Array.isArray(obj.runs) ? obj.runs : [];
-        l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
+        l.scopes = obj.scopes && typeof obj.scopes === "object" ? obj.scopes : {}; l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
         return l;
     }
     add(ev) {
@@ -68,8 +69,19 @@ class WorkerLedger extends Stats {
         this.updatedAt = ts;
     }
     toObject() {
-        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
+        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, scopes: this.scopes, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
     }
+}
+
+// The app access token (APP_ID|APP_SECRET) is built here, used once per token as the Authorization header of GET /debug_token, and
+// scrubbed out of everything stored or returned. It is never stored, never logged, never returned.
+function appTokenOf(env) {
+    const ca = clientMetaApp(env);
+    const cand = [];
+    if (ca.mode === "client") { cand.push({ id: ca.appId, secret: ca.appSecret }); }
+    cand.push({ id: String((env && env.META_APP_ID) || "").trim(), secret: String((env && env.META_APP_SECRET) || "").trim() });
+    const hit = cand.find((c) => c.id === LEAD_SYNC_APP_ID && c.secret);
+    return hit ? { ok: true, secret: hit.secret, token: hit.id + "|" + hit.secret } : { ok: false };
 }
 
 async function loadLedger(env, now, scrub) {
@@ -97,12 +109,19 @@ function failAnswer(deps, action, status, step, en, extra) {
 const CALLS_KEYS = ["permission", "kind", "counted", "step", "method", "endpoint", "tokenKind", "ok", "httpStatus", "items", "errorCode", "errorSubcode", "errorType", "errorMessage", "fbtrace", "tsUtc", "tsEastern"];
 const compact = (e) => { const o = {}; for (const k of CALLS_KEYS) { if (e[k] !== undefined && e[k] !== null) { o[k] = e[k]; } } return o; };
 // A request can make CALLS_MAX Graph calls, 2 or 3 of them setup checks; the estimate adds nothing for ids that still have to be found.
-const runsLeft = (led) => Math.ceil(remaining(led).calls / (CALLS_MAX - 3));
+const runsLeft = (led) => Math.ceil(remaining(led).calls / (CALLS_MAX - 6));
 const counts = (led) => ({ done: PLAN.filter((p) => isDone(led, p)).length, of: PLAN.length });
+// Granted scope NAMES per token kind, as last read by a run (never a token).
+function scopesView(led) {
+    const o = {};
+    for (const k of ["page", "user"]) { const r = led.scopes && led.scopes[k]; o[k] = r ? { count: r.count, names: r.names, declined: r.declined || [], source: r.source, valid: r.valid, expires_utc: r.expires_utc || null, read_utc: r.read_utc, read_eastern: r.read_eastern } : null; }
+    return o;
+}
+const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes && led.scopes[k]; return "Granted scopes, " + k + " token: " + (r ? r.count + " (" + r.names.join(", ") + ")" + (r.declined && r.declined.length ? "; declined: " + r.declined.join(", ") : "") + ", read " + r.read_utc : "not read yet"); }).join("\n");
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
-        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: Object.assign({}, led.found), summary: summaryRows(led), table: table(led) };
+        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: Object.assign({}, led.found), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
 }
 // Scrub every string while walking the object (never the serialized JSON, which a pattern could break).
 function deepScrub(scrub, v) {
@@ -138,7 +157,7 @@ async function ledgerRoute(request, env, deps, now) {
     let format = ""; try { format = new URL(request.url).searchParams.get("format") || ""; } catch (e) { format = ""; }
     if (format === "text") {
         const head = "Meta call ledger, " + TEST_BUSINESS + ", app Apex Lead Sync " + LEAD_SYNC_APP_ID + (view.updated_utc ? ", last change " + view.updated_utc + " | " + view.updated_eastern : ", not started") + (view.running ? " (a run is in progress)" : "");
-        return new Response(scrub(head + "\n\n" + view.table + "\n"), { status: 200, headers: Object.assign({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }, deps.cors || {}) });
+        return new Response(scrub(head + "\n\n" + view.table + "\n\n" + scopesText(loaded.led) + "\n"), { status: 200, headers: Object.assign({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }, deps.cors || {}) });
     }
     return clean(deps, scrub, Object.assign({ ok: true }, view, { failures: fails, runs: loaded.led.runs.slice(-10) }));
 }
@@ -197,7 +216,8 @@ async function runRoute(request, env, deps, now) {
     if (leadRow && leadRow.token_sealed && !leadRow.needs_reconnect) {
         try { userToken = (await deps.open(env, leadRow.token_sealed)) || ""; if (!userToken) { userNote = "the Lead Sync user token opened to nothing"; } } catch (e) { userNote = "the Lead Sync user token could not be opened (" + kindOf(e) + ")"; }
     } else { userNote = leadRow ? "the Lead Sync connection needs a reconnect" : "the test client has no Lead Sync user token (no lead ads connection)"; }
-    const scrub = makeScrub([pageToken, userToken]);
+    const appTok = appTokenOf(env);
+    const scrub = makeScrub([pageToken, userToken, appTok.ok ? appTok.token : "", appTok.ok ? appTok.secret : ""]);
     led.scrub = scrub;
     const answerClean = (obj) => clean(deps, scrub, obj);
 
@@ -227,7 +247,7 @@ async function runRoute(request, env, deps, now) {
     const err = (line) => { const clean1 = scrub(line).slice(0, 400); console.log(ROUTE + "/run " + runId.slice(0, 8) + " " + clean1); if (messages.length < MESSAGES_KEEP) { messages.push(clean1); } };
     const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const ctx = { base: DEFAULT_GRAPH_BASE, fetch: deps.fetch, timeoutMs: 15000 };
-    const setupCost = 2 + (userToken ? 1 : 0);
+    const setupCost = 3 + (userToken ? 2 : 0);   // /me, /app (per token), debug_token (per token) and one possible /me/permissions fallback for the user token
     let saves = 1, saveProblem = null, sinceSave = 0, result = null, setupStop = null;
     const budget = { calls: o.maxCalls - setupCost, writes: WRITES_PER_REQUEST };
     const persist = async () => { if (led.lock) { led.lock.until = now() + LOCK_MS; } const r = await saveLedger(env, led); saves++; sinceSave = 0; if (!r.ok) { saveProblem = r.detail; } return r.ok; };
@@ -252,8 +272,42 @@ async function runRoute(request, env, deps, now) {
             if (!app.ok) { setupStop = { status: 502, step: "token belongs to Apex Lead Sync", en: "GET /app with the " + kind + " token -> HTTP " + app.status + ", Meta code " + app.code + ": " + scrub(app.message).slice(0, 200) }; }
             else if (String(app.data.id) !== LEAD_SYNC_APP_ID) { setupStop = { status: 409, step: "token belongs to Apex Lead Sync", en: "the " + kind + " token belongs to app " + String(app.data.id).replace(/[^0-9]/g, "").slice(0, 20) + ", not Apex Lead Sync " + LEAD_SYNC_APP_ID + " (no counted call was made)" }; }
         }
+        // the granted scopes of BOTH tokens (names only), read before any counted call and written to the ledger
+        const scopes = { page: null, user: null };
         if (!setupStop) {
-            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
+            if (!appTok.ok) { setupStop = { status: 409, step: "granted scopes", en: "the Worker has no app secret for Apex Lead Sync " + LEAD_SYNC_APP_ID + " (META_APP_ID or SOCIAL_CLIENT_META_APP_ID must be that app, with its secret), so the granted scopes cannot be read; no counted call was made" }; }
+        }
+        for (const [kind, tok] of [["page", pageToken], ["user", userToken]]) {
+            if (setupStop || !tok) { continue; }
+            const step = "granted scopes of the " + kind + " token";
+            const rec = (names, declined, source, extra) => ({ names, declined, source, count: names.length, valid: extra.valid, expires_utc: extra.expires_utc || null, read_utc: utcText(now()), read_eastern: easternText(now()) });
+            const dbg = await graph(ctx, appTok.token, "GET", "/debug_token", { input_token: tok });
+            const d = dbg.ok && dbg.data && dbg.data.data && typeof dbg.data.data === "object" && !Array.isArray(dbg.data.data) ? dbg.data.data : null;
+            led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step, method: "GET", endpoint: "/debug_token", tokenKind: "app", ok: dbg.ok && !!d, httpStatus: dbg.status, items: d ? 1 : 0, errorCode: dbg.ok ? null : dbg.code, errorMessage: dbg.ok ? (d ? null : "debug_token answered without a data object") : dbg.message });
+            await pause();
+            let got = null, failText = "";
+            if (d) {
+                if (String(d.app_id) !== LEAD_SYNC_APP_ID) { failText = "debug_token says the " + kind + " token belongs to app " + String(d.app_id).replace(/[^0-9]/g, "").slice(0, 20) + ", not Apex Lead Sync"; }
+                else if (d.is_valid !== true) { failText = "debug_token says the " + kind + " token is not valid (is_valid " + String(d.is_valid) + ")"; }
+                else { got = rec((Array.isArray(d.scopes) ? d.scopes : []).filter((n) => typeof n === "string" && /^[a-z_]{3,60}$/.test(n)), [], "debug_token", { valid: true, expires_utc: Number(d.expires_at) > 0 ? utcText(Number(d.expires_at) * 1000) : null }); }
+            } else { failText = "GET /debug_token -> HTTP " + dbg.status + ", Meta code " + (dbg.code === null || dbg.code === undefined ? "none" : dbg.code) + ", 0 items: " + scrub(dbg.message || "no data object").slice(0, 200); }
+            if (!got && kind === "user" && !failText.startsWith("debug_token says")) {
+                // the user token can also be asked what it holds (/me/permissions); this one call is paid from the setup share of the call budget
+                const perm = await graph(ctx, tok, "GET", "/me/permissions", {});
+                const rows = perm.ok && perm.data && Array.isArray(perm.data.data) ? perm.data.data : null;
+                led.add({ type: "call", permission: "_setup", kind: "setup", counted: false, step: step + " (fallback /me/permissions)", method: "GET", endpoint: "/me/permissions", tokenKind: "user", ok: perm.ok && !!rows, httpStatus: perm.status, items: rows ? rows.length : 0, errorCode: perm.ok ? null : perm.code, errorMessage: perm.ok ? (rows ? null : "no data list") : perm.message });
+                await pause();
+                if (rows) {
+                    got = rec(rows.filter((r) => r && r.status === "granted" && typeof r.permission === "string").map((r) => r.permission), rows.filter((r) => r && r.status === "declined" && typeof r.permission === "string").map((r) => r.permission), "me/permissions", { valid: true });
+                    failText = "";
+                } else { failText += "; fallback GET /me/permissions -> HTTP " + perm.status + ", Meta code " + (perm.code === null || perm.code === undefined ? "none" : perm.code) + ", " + (rows ? rows.length : 0) + " items"; }
+            }
+            if (!got) { setupStop = { status: 502, step, en: failText + "; no counted call was made" }; continue; }
+            if (!got.names.length) { setupStop = { status: 409, step, en: "the " + kind + " token was granted an EMPTY scope list (0 scopes, source " + got.source + "); an empty list is not accepted, so nothing is counted; reconnect so the token holds the permissions" }; continue; }
+            led.scopes[kind] = got; scopes[kind] = got.names;
+        }
+        if (!setupStop) {
+            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
                 rateStop: true, budget,
                 afterCall: async (kind) => {
                     sinceSave++;

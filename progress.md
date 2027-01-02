@@ -4870,3 +4870,11 @@ DONE (tests first, then code; fakes only, nothing live):
 - Security step: scripts/test-connector-attack-a.mjs.
 NOT done: no deploy, no migration (none needed), no merge, no real Claude Code sign in, never seen on a real screen. The numbers of parts 3 and 5 are defaults for Nicole to confirm.
 RELEASE ORDER when she says yes: Worker deploy and the push to main in the same sitting (the card and the Allow page change with the Worker).
+
+## 2027-01-02 Claude connector directory ready (branch connector-directory-ready, NOT pushed to main, NOT deployed)
+- Build A (connector-build-a-loopback-limits, tip 12c51dff) merged into a branch cut from origin/main bc677398. Conflicts only in claude-approve.html (kept main's date helper plus Build A's loopback line), progress.md, sw.js, version.json (main's kept; the hook stamps them).
+- F1 closed: a standard estimate line priced $0 is missing its price (mcpEstimateGaps), so save_estimate_draft asks for it and place_estimate_draft refuses; a line marked included or allowance may stay $0. scripts/test-connector-attack-fable-holes.mjs is green (15 passed).
+- F4: the "new app connected" push goes to the owner's users row and the owner's own logins only (role client, no seller name), and not when an app that is already connected signs in again.
+- Part B: every tool error keeps its code in "error" and adds a fixed "message" that says what to do (area off, draft off, not found for a record or a tool name, not available, unavailable and busy, bad argument with field names of the tool's own schema, bad cursor, date range). mcpUnavailable and mcpBusy carry the message too (429 and Retry-After unchanged). Test: scripts/test-connector-errors.mjs. Eleven older test files compare the whole answer and now compare the new exact text.
+- Part C: connect-claude.html and the Claude connector section of privacy.html say Claude Code sign in, the 5 per person and 20 per business request limits, Disconnect all and Disconnect everyone, the owner notice, and the error messages. English and Portuguese. TERMS_VERSION and the privacy doc version untouched.
+- Part D: scripts/test-connector-invoices-success.mjs drives create_draft_invoices through its success path. The live call and a real Claude Code sign in are UNPROVEN until Nicole does them.

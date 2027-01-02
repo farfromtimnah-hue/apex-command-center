@@ -13,8 +13,8 @@ const S = mod.MCP_STATEMENTS;
 const START = clock.now;
 const BIZ = (id) => "mcpb:" + id;
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
-const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy"}';
-const UNAVAILABLE_BYTES = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}';
+const UNAVAILABLE_BYTES = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
 const form = (o) => Object.keys(o).map((k) => k + "=" + encodeURIComponent(o[k])).join("&");
 const hourNow = () => new Date(clock.now).toISOString().slice(0, 13);
 const allTexts = [];   // every alert text this file saw leave

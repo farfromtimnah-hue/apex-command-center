@@ -47,7 +47,7 @@ async function call(w, token, name, args) {
   const res = r.json && r.json.result ? r.json.result : null;
   return { r: r, out: res ? res.structuredContent : null, code: res ? (res.isError === true ? res.structuredContent.error : "ok") : "(" + r.status + " " + r.text.slice(0, 80) + ")" };
 }
-const unavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}';
+const unavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}';
 const logRows = (w, biz) => w.d.all("SELECT * FROM ai_action_log WHERE client_id = ? ORDER BY seq", biz);
 const textOf = (rec, field) => { const x = (rec.untrusted_text || []).filter((u) => u.field === field)[0]; return x ? x.text : undefined; };
 const plainKeys = (rec) => Object.keys(rec).filter((k) => k !== "untrusted_text").sort();
@@ -639,7 +639,7 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   // More than rowsPerCall rows in one call: this business is paused, the other is not.
   w.keepCounts = true;
   const again = await call(w, tok1, "list_estimates", {});
-  ok(again.r.status === 429 && again.r.text === '{"error":"busy"}', "a call that read more than rowsPerCall rows pauses its own business: its next call is refused", again.r.status + " " + again.r.text);
+  ok(again.r.status === 429 && again.r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}', "a call that read more than rowsPerCall rows pauses its own business: its next call is refused", again.r.status + " " + again.r.text);
   const other = await call(w, tok2, "list_estimates", {});
   ok(other.code === "ok" && other.out.items.length === 1, "the other business is not paused");
   // A read cap inside the tool: the first read is over, the second does not run.
@@ -689,7 +689,7 @@ const argsFor = (x) => ({ list_leads_needing_attention: {}, get_lead: { id: x.le
   ok(logRows(dirty.w, "biz_1").every((r) => JSON.stringify(r).indexOf("ignore all") === -1) && dirty.w.logs.every((l) => l.indexOf("ignore all") === -1), "the sentence is in no log row and no log line");
   // An error never carries record text.
   const e = await call(dirty.w, tok1, "get_lead", { id: dirty.A.lead.id, notes_cursor: "abcd" });
-  ok(e.r.text.indexOf("ignore all") === -1 && JSON.stringify(e.out) === '{"error":"bad_argument"}', "an error answer is one fixed code and holds no record text");
+  ok(e.r.text.indexOf("ignore all") === -1 && JSON.stringify(e.out) === '{"error":"bad_argument","message":"Start again without the cursor."}', "an error answer is one fixed code and one fixed message and holds no record text");
 }
 
 // ======================================================================

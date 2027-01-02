@@ -15,7 +15,7 @@ const T = makeChecker();
 const ok = T.ok;
 const CHALLENGE = 'Bearer resource_metadata="' + ORIGIN + '/.well-known/oauth-protected-resource/mcp"';
 const is401 = (r) => r.status === 401 && r.headers.get("WWW-Authenticate") === CHALLENGE && r.text === "";
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}' && r.headers.get("Retry-After") === "60";
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 const tok = await credential();
 async function world(plantOpts, worldOpts) {
@@ -236,7 +236,7 @@ for (const [label, plantOpts, credOpts, second] of refusals) {
   const paused = w.ns.rows("mcpb:biz_1").some((x) => x.kind === "mcp_paused:" + today());
   ok(paused, "a call that measured more than 200 rows pauses its business for the UTC day", w.ns.rows("mcpb:biz_1"));
   const next = await w.send({ body: PING, token: tok });
-  ok(next.status === 429 && next.text === '{"error":"busy"}', "that business answers BUSY from then on", next);
+  ok(next.status === 429 && next.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}', "that business answers BUSY from then on", next);
   w.d.statements.length = 0;
   // The other business reads 201 rows too in this fake database, so look at the pause rows before its call.
   ok(!w.ns.rows("mcpb:biz_2").some((x) => /^mcp_paused:/.test(x.kind)), "no other business is paused");

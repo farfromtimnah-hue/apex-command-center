@@ -609,6 +609,9 @@ async function mustConnect(w, who, over) { const c = await connectApp(w, who, ov
   Object.assign(w.env, { APNS_KEY_P8: key, APNS_KEY_ID: "TESTKEYID1", APNS_TEAM_ID: "TESTTEAM01", APNS_BUNDLE_ID: "test.bundle" });
   w.d.raw.prepare("INSERT INTO apns_device_tokens (token, user_email) VALUES ('tok-owner-1', 'login:owner1')").run();
   w.d.raw.prepare("INSERT INTO apns_device_tokens (token, user_email) VALUES ('tok-owner-2', 'login:owner2')").run();
+  w.d.raw.prepare("INSERT INTO apns_device_tokens (token, user_email) VALUES ('tok-partner-1', 'login:partner-pat')").run();
+  plantLogin(w.d, "biz_1", "staff-sam", "staff", null);
+  w.d.raw.prepare("INSERT INTO apns_device_tokens (token, user_email) VALUES ('tok-staff-1', 'login:staff-sam')").run();
   const sent = [];
   let failing = false;
   w.fetch = async function (url, init) {
@@ -625,6 +628,12 @@ async function mustConnect(w, who, over) { const c = await connectApp(w, who, ov
   ok(sent.length === 3 && sent[2].url.indexOf("/3/device/tok-owner-1") !== -1 && sent[2].body.aps.alert.body === words("partner-pat", "Claude Code"), "another person's new connection: the owner is told, with that person's sign in name", sent.slice(2));
   ok(sent.every((s) => s.url.indexOf("tok-owner-2") === -1), "the owner of another business is never told");
   ok(sent.every((s) => JSON.stringify(s.body).indexOf("localhost") === -1 && JSON.stringify(s.body).indexOf("apxai_") === -1 && JSON.stringify(s.body).indexOf("3118") === -1), "the push holds no address, no port and no token");
+  ok(sent.every((s) => s.url.indexOf("tok-partner-1") === -1 && s.url.indexOf("tok-staff-1") === -1), "F4: a partner's and a staff login's own device (a login with a role other than owner and no seller name) is never told (the notice goes to the owner's row and the owner's own logins only)", sent.map((s) => s.url.slice(-14)));
+  const before = sent.length;
+  const o1again = await mustConnect(w, w.A.token);
+  ok(sent.length === before && (await ping(w, o1again)).status === 200 && (await ping(w, o1)).status === 401, "F4: a plain reconnect of the same app (it ends the older connection of that app) sends no new push", sent.length - before);
+  const o2b = await mustConnect(w, w.A.token, CODE_APP);
+  ok(sent.length === before && (await ping(w, o2b)).status === 200, "F4: a plain reconnect of Claude Code sends no new push either", sent.length - before);
   const n = sent.length;
   const cFail = await connectToCode(w, w.A.token);
   await exchangeAs(w, cFail, { client_id: CLIENT_ID, redirect_uri: REDIRECT, code_verifier: "w".repeat(43) });

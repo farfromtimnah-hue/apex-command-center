@@ -148,7 +148,7 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
   ok(R.list.every((t) => t.annotations.openWorldHint !== true) && R.list.every((t) => R.ownSwitchOf(t.name) === null), "no tool of the Worker's own list uses the outward class yet");
   // the call itself: a tool with its own switch is refused while that switch is not exactly true
   const protocol = stripComments(mcpFile("index.mjs"));
-  ok(/const own = MCP_TOOLS\.ownSwitchOf\(name\);\s*if \(own !== null && switches\[own\] !== true\) \{ return toolError\("draft_off"\); \}/.test(protocol), "tools/call refuses a tool that has its own switch unless that switch is exactly true (a switch nobody stores yet is off)");
+  ok(/const own = MCP_TOOLS\.ownSwitchOf\(name\);\s*if \(own !== null && switches\[own\] !== true\) \{ return toolError\("draft_off", MCP_ERROR_WORDS\.draft_off\); \}/.test(protocol), "tools/call refuses a tool that has its own switch unless that switch is exactly true (a switch nobody stores yet is off)");
 }
 
 // ======================================================================
@@ -275,12 +275,16 @@ ok(NAMES.concat(Object.keys(AREAS)).every((n) => !/write|create|update|delete|se
     const r = await w.rpc("tools/call", params, tok);
     ok(r.status === 400 && r.json && r.json.error && r.json.error.message === "Invalid params", label + " are refused with a fixed protocol error", r.text.slice(0, 120));
   }
-  const CODES = ["not_found", "area_off", "bad_argument"];
+  // 2027-01-02: an error answer is one fixed code and one fixed message that says what to do (exact text below).
   const results = [];
   for (const n of ["nope", "get_lead", "list_estimates"]) { results.push((await call(w, n, { zzz: 1 })).json.result); }
   results.push((await call(w, "get_lead", { id: "lead-1" })).json.result);
-  ok(results.every((x) => JSON.stringify(Object.keys(x).sort()) === '["content","isError","structuredContent"]' && Object.keys(x.structuredContent).join() === "error" && CODES.indexOf(x.structuredContent.error) !== -1 &&
-    x.content.length === 1 && x.content[0].text === JSON.stringify(x.structuredContent)), "an error answer holds one fixed code and nothing else: no sentence, no advice, no stack trace", results);
+  const wanted = [["not_found", "There is no tool with that name in Apex."],
+    ["bad_argument", "These values were not accepted: a field this tool does not have, id. Check the tool's input rules."],
+    ["bad_argument", "These values were not accepted: a field this tool does not have. Check the tool's input rules."],
+    ["not_found", "No record with that id was found in this business. List the records again to get a current id."]];
+  ok(results.every((x, i) => JSON.stringify(Object.keys(x).sort()) === '["content","isError","structuredContent"]' && Object.keys(x.structuredContent).join() === "error,message" && x.structuredContent.error === wanted[i][0] && x.structuredContent.message === wanted[i][1] &&
+    x.content.length === 1 && x.content[0].text === JSON.stringify(x.structuredContent)), "an error answer holds one fixed code and one fixed message: no record text, no stack trace", results);
   // Run 3 (J9) changed this rule: every tools/call writes its one row of the action log, and nothing else.
   ok(w.d.writes().length > 0 && w.d.writes().every((q) => /^INSERT INTO ai_action_log \(/.test(q)), "the only thing a call wrote is its row of the action log", [...new Set(w.d.writes())]);
 }

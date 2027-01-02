@@ -1,12 +1,11 @@
 // Apex connector for Claude, Build A: THE INDEPENDENT ATTACK RUN (2026-12-29), THE OPEN ITEMS.
-// Each check in this file states the SAFE behaviour. A check that FAILS is an open item this run proved on the code
-// of Build A (head a386e6f3). When an item is fixed its check passes; nothing here is to be loosened or removed.
+// Each check in this file states the SAFE behaviour. They were open items proved on Build A (head a386e6f3). All four are
+// now CLOSED (X1, X2 and X4 in Build A; X3 on 2027-01-02, branch connector-directory-ready). Nothing here is to be loosened or removed.
 // The defenses that held are in scripts/test-connector-attack-fable.mjs.
-//   X1 (limits, low): the owner signed in two ways is counted as two people (10 requests a day, not 5).
-//   X2 (no outbound, KNOWN OPEN, not reachable from a tool today): Workers AI, the PDF browser and the image service
-//      are still handed to an action and the functions that use them do not refuse on the flag.
-//   X3 (estimates, NOT BUILT in Build A, planned for Build C): a 0 dollar standard line does not count as missing.
-//   X4 (log, KNOWN): the disconnect log line names nobody and no number.
+//   X1 (limits): the owner signed in two ways is one person (5 requests a day, not 10).
+//   X2 (no outbound): Workers AI, the PDF browser and the image service refuse on the flag in their first statement.
+//   X3 (estimates): a 0 dollar standard line counts as missing; place_estimate_draft refuses it (mcpEstimateGaps).
+//   X4 (log): the disconnect log line says who pressed it and how many connections ended.
 // The real router, the real counter class, the app's schema in a database in memory. No network, made up people only.
 //
 //   node scripts/test-connector-attack-fable-holes.mjs

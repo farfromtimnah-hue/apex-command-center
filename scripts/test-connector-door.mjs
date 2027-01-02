@@ -203,7 +203,7 @@ async function doorWorld(o) {
 }
 const untouched = (w) => w.ns.calls.length === 0 && w.d.statements.length === 0;
 const is404 = (r) => r.status === 404 && r.text === "" && r.headers.get("WWW-Authenticate") === null;
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable"}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}' && r.headers.get("Retry-After") === "60" && r.headers.get("Content-Type") === "application/json" && r.headers.get("Cache-Control") === "no-store";
 
 // ---- step 1: the settings. Off means a plain 404, even with a good credential.
 const offCases = [
@@ -388,7 +388,7 @@ for (const [label, env] of offCases) {
   const statusOf = (x) => safe(x).status;
   ok(statusOf(new Response("boom", { status: 500 })) === 429 && statusOf(new Response("boom", { status: 503 })) === 429 && statusOf(new Response("x", { status: 599 })) === 429, "an answer of 500 or more is discarded: 429");
   ok(statusOf(undefined) === 429 && statusOf(null) === 429 && statusOf({ status: "200" }) === 429 && statusOf({}) === 429, "a missing or misshapen answer is discarded: 429");
-  ok(await safe(new Response("stack trace here", { status: 500 })).text() === '{"error":"unavailable"}', "the discarded answer's body is not passed on");
+  ok(await safe(new Response("stack trace here", { status: 500 })).text() === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}', "the discarded answer's body is not passed on");
   ok(statusOf(new Response("{}", { status: 200 })) === 200 && statusOf(new Response(null, { status: 202 })) === 202 && statusOf(new Response("{}", { status: 404 })) === 404, "200, 202 and 404 pass through");
   ok(statusOf(new Response("{}", { status: 406 })) === 400 && statusOf(new Response("{}", { status: 415 })) === 400 && statusOf(new Response(null, { status: 499 })) === 400, "any other refusal of the protocol library becomes 400");
   ok(safe(new Response("{}", { status: 200, headers: { "Mcp-Session-Id": "x", "Set-Cookie": "a=b" } })).headers.get("Mcp-Session-Id") === null, "no session id and no cookie ever leaves");
@@ -410,7 +410,7 @@ for (const [label, env] of offCases) {
   const from = w.W.mcpProtocolAnswer;
   ok(typeof from === "function", "mcpProtocolAnswer exists");
   if (typeof from === "function") {
-    const isUn = async (x) => { const a = from(x); return a.status === 429 && (await a.text()) === '{"error":"unavailable"}'; };
+    const isUn = async (x) => { const a = from(x); return a.status === 429 && (await a.text()) === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}'; };
     ok(await isUn(new Response("<html>", { status: 200, headers: { "Content-Type": "text/html" } })), "a protocol answer that is not application/json is UNAVAILABLE");
     ok(await isUn(new Response("data: x", { status: 200, headers: { "Content-Type": "text/event-stream" } })), "an event stream from the protocol handler is UNAVAILABLE");
     ok(await isUn(new Response("{}", { status: 200 })), "a protocol answer with no JSON Content-Type is UNAVAILABLE");
@@ -450,7 +450,7 @@ for (const [label, env] of offCases) {
   const w3 = await doorWorld();
   w3.ns.state("mcpb:biz_1").db.prepare("INSERT INTO mcp_counts (kind, n) VALUES (?, 20)").run("mcp_min:" + new Date(clock.now).toISOString().slice(0, 16));
   r = await w3.send({ body: { jsonrpc: "2.0", id: 1, method: "server/discover" }, token: good });
-  ok(r.status === 429 && r.text === '{"error":"busy"}' && r.headers.get("Retry-After") === "60", "server/discover of a business over its burst: BUSY", { status: r.status, text: r.text });
+  ok(r.status === 429 && r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}' && r.headers.get("Retry-After") === "60", "server/discover of a business over its burst: BUSY", { status: r.status, text: r.text });
 }
 
 // ---- the Worker's REAL entry (default.fetch) with a database and a counter that both throw

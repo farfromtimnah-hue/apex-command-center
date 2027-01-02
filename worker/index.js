@@ -754,7 +754,14 @@ function mcpToolScope(mod, data, settings, credential, switches, env, person) {
                 return null;
             }
         },
-        fail: function(code) { state.code = code; return { error: code }; },
+        // why: "cursor" or "range" (fixed words), or an array of field names of this tool's own schema.
+        fail: function(code, why) {
+            state.code = code;
+            var words = mod.MCP_ERROR_WORDS;
+            var message = code === "not_found" ? words.not_found_record : code === "failed" ? words.failed :
+                code === "bad_argument" ? (why === "cursor" ? words.cursor : why === "range" ? words.range : mod.mcpBadFieldsWords(Array.isArray(why) && why.length ? why : ["the values as sent"])) : words.unavailable;
+            return { error: code, message: message };
+        },
         // ACTIONS: the connector's own drafts table and small checks, and the
         // one way to the app: call(handler, path, body, args...) runs one app
         // handler as the assistant (see mcpActionCall).
@@ -837,7 +844,7 @@ function mcpToolLeadRecord(kind, row, scope) {
 async function mcpToolLeads(args, scope) {
     var tool = "list_leads_needing_attention";
     var at = await scope.cursorRead(tool, args.cursor);
-    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument", "cursor"); }
     var rows = await scope.read.leadsPage(at.first ? MCP_ROW_MOST : at.row, scope.finances);
     var items = [];
     var scanned = 0;
@@ -867,7 +874,7 @@ async function mcpToolLead(args, scope) {
     var notesAt = await scope.cursorRead("get_lead:notes", args.notes_cursor);
     var contactsAt = await scope.cursorRead("get_lead:contacts", args.contacts_cursor);
     if (!notesAt || !contactsAt || (!notesAt.first && (notesAt.row === null || !scope.shape.mcpPlainOk("stamp", notesAt.text))) ||
-        (!contactsAt.first && (contactsAt.row === null || !scope.shape.mcpPlainOk("stamp", contactsAt.text)))) { return scope.fail("bad_argument"); }
+        (!contactsAt.first && (contactsAt.row === null || !scope.shape.mcpPlainOk("stamp", contactsAt.text)))) { return scope.fail("bad_argument", "cursor"); }
     var row = await scope.read.leadOne(args.id, scope.finances);
     if (!row) { return scope.fail("not_found"); }
     var notes = await scope.read.leadNotes(args.id, notesAt.first ? MCP_TEXT_MOST : notesAt.text, notesAt.first ? MCP_ROW_MOST : notesAt.row);
@@ -895,13 +902,14 @@ async function mcpToolCalendar(args, scope) {
     var tool = "list_calendar";
     var a = scope.shape.mcpDayNumber(args.from);
     var b = scope.shape.mcpDayNumber(args.to);
-    if (a === null || b === null || b < a || b - a > scope.limits.calendarDaysMost) { return scope.fail("bad_argument"); }
+    if (a === null || b === null) { return scope.fail("bad_argument", ["from", "to"]); }
+    if (b < a || b - a > scope.limits.calendarDaysMost) { return scope.fail("bad_argument", "range"); }
     var at = await scope.cursorRead(tool, args.cursor);
-    if (!at) { return scope.fail("bad_argument"); }
+    if (!at) { return scope.fail("bad_argument", "cursor"); }
     var low = args.from;
     var after = -1;
     if (!at.first) {
-        if (at.row === null || scope.shape.mcpDayNumber(at.text) === null || at.text < args.from || at.text > args.to) { return scope.fail("bad_argument"); }
+        if (at.row === null || scope.shape.mcpDayNumber(at.text) === null || at.text < args.from || at.text > args.to) { return scope.fail("bad_argument", "cursor"); }
         low = at.text;
         after = at.row;
     }
@@ -915,7 +923,7 @@ async function mcpToolCalendar(args, scope) {
 async function mcpToolProjects(args, scope) {
     var tool = "get_project_status";
     var at = await scope.cursorRead(tool, args.cursor);
-    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument", "cursor"); }
     function record(j) { return scope.shape.mcpRecord("project", j, scope.finances); }
     if (args.id !== undefined) {
         var one = await scope.read.jobOne(args.id, scope.finances);
@@ -931,7 +939,7 @@ async function mcpToolProjects(args, scope) {
 async function mcpToolEstimates(args, scope) {
     var tool = "list_estimates";
     var at = await scope.cursorRead(tool, args.cursor);
-    if (!at || (!at.first && (at.row === null || !scope.shape.mcpPlainOk("stamp", at.text)))) { return scope.fail("bad_argument"); }
+    if (!at || (!at.first && (at.row === null || !scope.shape.mcpPlainOk("stamp", at.text)))) { return scope.fail("bad_argument", "cursor"); }
     var rows = await scope.read.estimatesPage(at.first ? MCP_TEXT_MOST : at.text, at.first ? MCP_ROW_MOST : at.row);
     var most = scope.limits.estimatesPageMost;
     var shown = rows.slice(0, most);
@@ -964,7 +972,7 @@ async function mcpToolEstimates(args, scope) {
 async function mcpToolPrices(args, scope) {
     var tool = "list_price_list";
     var at = await scope.cursorRead(tool, args.cursor);
-    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument"); }
+    if (!at || (!at.first && at.row === null)) { return scope.fail("bad_argument", "cursor"); }
     var rows = await scope.read.pricesPage(at.first ? null : at.row, scope.finances);
     function record(p) {
         if (!scope.finances) { return scope.shape.mcpRecord("price", p, false); }
@@ -1120,7 +1128,7 @@ async function mcpActFollowUp(args, scope) {
 async function mcpActCalendar(args, scope) {
     var body = mcpPick(args, ["event_type", "title", "event_date", "start_time", "end_time", "all_day", "location", "description", "lead_id"]);
     if (args.project_id !== undefined) { body.job_id = args.project_id; }
-    if (args.start_time !== undefined && args.end_time !== undefined && args.end_time < args.start_time) { return scope.fail("bad_argument"); }
+    if (args.start_time !== undefined && args.end_time !== undefined && args.end_time < args.start_time) { return scope.fail("bad_argument", ["start_time", "end_time"]); }
     // SECURITY: an entry is tied to a lead or a project only when the owner let Claude see that area.
     var cross = (args.lead_id !== undefined ? scope.needs("leads", "look") : null) || (args.project_id !== undefined ? scope.needs("projects", "look") : null);
     if (cross) { return cross; }
@@ -1189,6 +1197,7 @@ function mcpEstimateGaps(body) {
             var at = "options[" + i + "].items[" + j + "]";
             if (!it || !it.item_name) { need(missing, at + ".item_name", "What is line " + (j + 1) + " of " + where + " called?"); }
             if (!it || (it.rate_cents === undefined && !it.pricing_id)) { need(missing, at + ".rate_cents", "What is the price of line " + (j + 1) + " of " + where + ", or which price list item is it?"); }
+            else if (it.rate_cents === 0 && it.line_type !== "included" && it.line_type !== "allowance") { need(missing, at + ".rate_cents", "Line " + (j + 1) + " of " + where + " is priced at $0.00. What should it cost? If it is free on purpose, mark it as included or as an allowance."); }
             if (!it || it.qty === undefined) { need(suggested, at + ".qty", "How many (or how much) for line " + (j + 1) + " of " + where + "? Apex uses 1 when it is not given."); }
         });
     });
@@ -1588,7 +1597,7 @@ async function mcpAlertSend(env, kind, text, hourly, now) {
 function mcpOwnerPush(env, ctx, businessId, body) {
     var work = (async function() {
         try {
-            var to = await gmClientPushTargets(env, businessId, { owner: true });
+            var to = await gmOwnerOnlyPushTargets(env, businessId);
             if (to && to.length) { await pushToUsers(env, to, { title: "Claude", body: String(body), url: "/portal.html?tab=worksched" }); }
         } catch (e) {
             console.error("mcp_notice " + (e && e.name));
@@ -1832,16 +1841,21 @@ function mcpPlain(status, extraHeaders) {
     return new Response("", { status: status, headers: headers });
 }
 
+// The words of the two whole answers (the same text as MCP_ERROR_WORDS.unavailable and .busy in worker/mcp/index.mjs;
+// scripts/test-connector-errors.mjs checks they stay equal). Fixed text: no value, no record, no detail.
+var MCP_UNAVAILABLE_BODY = "{\"error\":\"unavailable\",\"message\":\"Apex could not answer right now. Wait and try again.\"}";
+var MCP_BUSY_BODY = "{\"error\":\"busy\",\"message\":\"Apex could not answer right now. Wait and try again.\"}";
+
 // The answer for a failed read, a missing table, a failed counter or any
 // caught throw. Never a 5xx.
 function mcpUnavailable() {
-    return new Response("{\"error\":\"unavailable\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
+    return new Response(MCP_UNAVAILABLE_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
 }
 
 // The same bytes for every limit and for a pause. counted: what the count
 // answered; only a burst refusal asks to try again after one minute.
 function mcpBusy(counted) {
-    return new Response("{\"error\":\"busy\"}", { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": counted === "burst" ? "60" : "600" } });
+    return new Response(MCP_BUSY_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": counted === "burst" ? "60" : "600" } });
 }
 
 // A missing, forged, expired or old credential, or a refused connection. No
@@ -2743,7 +2757,8 @@ async function mcpTokenFromCode(env, settings, form, ctx) {
         }
         // 7. Build A: an older connection of the same person from the OTHER app stays alive now, so the owner
         //    is told that a new app connected. A push that fails never fails the sign in.
-        await mcpNewAppNotice(env, ctx, code.businessId, row);
+        //    F4: not on a plain reconnect of the same app (that ended an older connection of the same person and app).
+        if (!Array.isArray(done.replaced) || done.replaced.length === 0) { await mcpNewAppNotice(env, ctx, code.businessId, row); }
         return mcpTokenAnswer(access, refresh);
     } finally {
         await mcpAddRows(env, ctx, code.businessId, data.finish());
@@ -56464,6 +56479,7 @@ async function handlePostMetaWebhook(request, env) {
 //    store (Meta sends the delivery again; both halves are idempotent), else 200. Fields nobody handles are answered 200 and ignored.
 // The admin webhook /api/social/meta/webhook is a different route with a different secret and is not touched by this.
 async function handleMetaWebhookRoute(request, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     var client = clientMetaApp(env);
     if (client.mode !== "client") { return handlePostMetaWebhook(request, env); }
     var leadSecret = String((env && env.META_APP_SECRET) || "").trim();
@@ -56838,6 +56854,7 @@ async function handlePostMetaDataDeletion(request, env) {
 //    status page. When both secrets are the same value (the client app IS Lead Sync) both kinds go in one call.
 // The admin deletion /api/social/meta/data-deletion is a different route with a different secret and is not touched by this.
 async function handleMetaDeletionRoute(request, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     var client = clientMetaApp(env);
     if (client.mode !== "client") { return handlePostMetaDataDeletion(request, env); }
     var leadSecret = String((env && env.META_APP_SECRET) || "").trim();
@@ -62171,6 +62188,19 @@ async function gmClientPushTargets(env, clientId, who) {
         var sl = (await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND LOWER(TRIM(seller_name)) = LOWER(TRIM(?))").bind(clientId, who.seller_name).all()).results || [];
         sl.forEach(function(r) { out.push("login:" + r.username); });
     }
+    return out;
+}
+
+// F4 of the fresh review (2027-01-02): the notice goes to the OWNER only: the owner's users row and the
+// owner's own logins (role client, no seller name). A partner or staff login is never a target here.
+// A test client keeps the app's rule (the notice goes to the developer).
+async function gmOwnerOnlyPushTargets(env, businessId) {
+    if (typeof businessId === "string" && /^test-/.test(businessId)) { return gmClientPushTargets(env, businessId, { owner: true }); }
+    var out = [];
+    var us = (await env.DB.prepare("SELECT email FROM users WHERE client_id = ? AND role = 'client'").bind(businessId).all()).results || [];
+    us.forEach(function(r) { if (r.email) { out.push(r.email); } });
+    var ol = (await env.DB.prepare("SELECT username FROM client_logins WHERE client_id = ? AND role = 'client' AND (seller_name IS NULL OR seller_name = '')").bind(businessId).all()).results || [];
+    ol.forEach(function(r) { out.push("login:" + r.username); });
     return out;
 }
 
@@ -80731,6 +80761,7 @@ async function handleSocialGoogleCallbackAny(request, env) {
 
 // Router for the Business System routes; returns a Response or null.
 function bsRoute(path, method, request, env) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
     var m;
     if (path === "/api/bs/costs") {
         if (method === "GET") { return handleGetBsCosts(request, env); }
@@ -82035,6 +82066,7 @@ async function handlePostPackagePicks(request, env) {
 }
 
 async function handleFetchRoutes(request, env, ctx) {
+    if (env && env.MCP_NO_OUTBOUND === "1") { throw new Error("outbound is off inside an assistant action"); }
         if (ctx) { REQUEST_CTX.set(request, ctx); }
         var url    = new URL(request.url);
         var path   = url.pathname;

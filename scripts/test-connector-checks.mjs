@@ -32,7 +32,7 @@ async function world(kind, o) {
 const conn = (w, id) => w.d.all("SELECT * FROM ai_connections WHERE id = ?", id || "aic_1")[0];
 const aiSnapshot = (w) => JSON.stringify([w.d.all("SELECT * FROM ai_connections ORDER BY id"), w.d.all("SELECT * FROM ai_users ORDER BY id"), w.d.all("SELECT * FROM ai_action_log")]);
 const is401 = (r) => r.status === 401 && r.text === "" && /^Bearer resource_metadata=/.test(String(r.headers.get("WWW-Authenticate")));
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}';
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const person = (w, id, role, username, status, biz) => w.d.raw.prepare("INSERT INTO login_people (id, client_id, role, display_name, phone_e164, username, status) VALUES (?, ?, ?, ?, ?, ?, ?)")
   .run(id, biz || "biz_1", role, "Person " + id, "+1555" + String(1000000 + Math.floor(Math.random() * 8999999)), username, status);
 const sql = (text) => (w) => w.d.raw.exec(text);

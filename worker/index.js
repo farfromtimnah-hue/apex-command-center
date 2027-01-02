@@ -1035,7 +1035,7 @@ async function mcpActionCall(env, data, businessId, handler, path, body, args, p
 // app may have written part of it; the log row says so and the owner sees it).
 function mcpActionResult(scope, answer, done) {
     if (answer.status >= 200 && answer.status < 300) { return mcpToolDone(scope, done(answer.json || {})); }
-    if (answer.status >= 500) { return scope.fail("failed"); }
+    if (answer.status >= 500) { console.error("mcp_action_failed_app_server_error Http"); return scope.fail("failed"); }
     var j = answer.json || {};
     return scope.reject(typeof j.error === "string" ? j.error : (typeof j.message === "string" ? j.message : "refused"));
 }
@@ -1643,6 +1643,7 @@ function mcpAlertText(kind, businessId) {
 function mcpCaught(env, ctx, e) {
     if (e && typeof e.mcpRowCap === "string") { return mcpAlert(env, ctx, "row_cap", mcpAlertText("row_cap", e.mcpRowCap)); }
     if (e && e.mcpCounter === true) { return mcpAlert(env, ctx, "counter_down", mcpAlertText("counter_down", "")); }
+    console.error("mcp_caught_unclassified " + (e && e.name));
     return Promise.resolve();
 }
 
@@ -1844,19 +1845,21 @@ function mcpPlain(status, extraHeaders) {
 
 // The words of the two whole answers (the same text as MCP_ERROR_WORDS.unavailable and .busy in worker/mcp/index.mjs;
 // scripts/test-connector-errors.mjs checks they stay equal). Fixed text: no value, no record, no detail.
-var MCP_UNAVAILABLE_BODY = "{\"error\":\"unavailable\",\"message\":\"Apex could not answer right now. Wait and try again.\"}";
-var MCP_BUSY_BODY = "{\"error\":\"busy\",\"message\":\"Apex could not answer right now. Wait and try again.\"}";
+var MCP_UNAVAILABLE_BODY = "{\"error\":\"unavailable\",\"message\":\"Apex could not reach its data right now. Wait a minute and try again.\"}";
+var MCP_TOOL_FAILED_BODY = "{\"error\":\"unavailable\",\"message\":\"A tool of Apex stopped with an error. Check the record in Apex before asking again, then try again.\"}";
+var MCP_BUSY_BODY = "{\"error\":\"busy\",\"message\":\"Too many requests were sent in a short time. Wait a minute and try again.\"}";
+var MCP_BUSY_LIMIT_BODY = "{\"error\":\"busy\",\"message\":\"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow.\"}";
 
 // The answer for a failed read, a missing table, a failed counter or any
-// caught throw. Never a 5xx.
-function mcpUnavailable() {
-    return new Response(MCP_UNAVAILABLE_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
+// caught throw. Never a 5xx. why "tool": a tool handler threw (its own words).
+function mcpUnavailable(why) {
+    return new Response(why === "tool" ? MCP_TOOL_FAILED_BODY : MCP_UNAVAILABLE_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "60" } });
 }
 
 // The same bytes for every limit and for a pause. counted: what the count
-// answered; only a burst refusal asks to try again after one minute.
+// answered; only a burst refusal asks to try again after one minute (and says so).
 function mcpBusy(counted) {
-    return new Response(MCP_BUSY_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": counted === "burst" ? "60" : "600" } });
+    return new Response(counted === "burst" ? MCP_BUSY_BODY : MCP_BUSY_LIMIT_BODY, { status: 429, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": counted === "burst" ? "60" : "600" } });
 }
 
 // A missing, forged, expired or old credential, or a refused connection. No
@@ -2517,7 +2520,10 @@ async function mcpDisconnect(request, env, clientId) {
             try {
                 // X4 (attack run 2026-12-29): who pressed it (role and sign in name, or the owner's Google address; never a
                 // token) and how many connections ended. Fixed words and numbers only, in the name column of the row.
+                // F5 (fresh review 2027-01-02): an email address is never written to the log. A Google address becomes an
+                // opaque reference (the first 12 characters of its SHA-256), the same for the same person, readable by nobody.
                 var by = String(person.user.username || person.user.email || "").replace(/[^A-Za-z0-9._@-]/g, "").slice(0, 60);
+                if (by.indexOf("@") !== -1) { by = "ref-" + (await sha256Hex(by.toLowerCase())).slice(0, 12); }
                 await data.logAppend("disconnect", "ok", ["by:" + (person.role === "client" ? "owner" : person.role) + ":" + by, "ended:" + revoked.changed]);
             } catch (e) {
                 // The connection is already ended. The Disconnect does not fail for the log.
@@ -2960,7 +2966,7 @@ async function mcpDoor(request, env, ctx) {
             switches: switches, handlers: call ? call.handlers : {},
             refused: function(name) { return mcpToolRefused(name, person, credential.businessId); },
             onerror: function(e) { console.error("mcp_protocol " + (e && e.name)); },
-            onfail: function(e) { failed = e || new Error("mcp tool"); console.error("mcp_tool " + (e && e.name)); }
+            onfail: function(e) { failed = e || new Error("mcp tool"); console.error("mcp_tool_failed_handler_threw " + (e && e.name)); }
         });
         // A tool that threw (a failed read, the read cap): UNAVAILABLE, no data, no log row.
         // ACTIONS BUILD: an action that threw may have written part of its work,
@@ -2975,13 +2981,13 @@ async function mcpDoor(request, env, ctx) {
                     console.error("mcp_action_log " + (eLog && eLog.name));
                 }
             }
-            return mcpUnavailable();
+            return mcpUnavailable("tool");
         }
         // 11. A tool call writes its one log row before it answers.
         if (call) { return await mcpToolLog(mod, data, message, answer, call.state, logClient); }
         return mcpProtocolAnswer(answer);
     } catch (e) {
-        console.error("mcp_call " + (e && e.name));
+        console.error("mcp_call_data_or_counter " + (e && e.name));
         await mcpCaught(env, ctx, e);
         return mcpUnavailable();
     } finally {

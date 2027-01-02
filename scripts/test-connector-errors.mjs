@@ -15,7 +15,11 @@ const W = {
   record: "No record with that id was found in this business. List the records again to get a current id.",
   tool: "There is no tool with that name in Apex.",
   not_available: "This tool is not available right now.",
-  unavailable: "Apex could not answer right now. Wait and try again.",
+  unavailable: "Apex could not reach its data right now. Wait a minute and try again.",
+  tool_failed: "A tool of Apex stopped with an error. Check the record in Apex before asking again, then try again.",
+  busy: "Too many requests were sent in a short time. Wait a minute and try again.",
+  busy_limit: "Apex is paused for your business for now. Try again in about ten minutes, or tomorrow.",
+  failed: "Apex could not finish this request. Open Apex and check the record before asking again.",
   range: "Ask for at most 62 days at a time, with the first date before the last.",
   cursor: "Start again without the cursor."
 };
@@ -56,17 +60,20 @@ const proto = async (options) => {
   return JSON.parse(await r.text()).result;
 };
 said(await proto({}), "not_available", W.not_available, "not_available: a tool with no handler");
-said(await proto({ handlers: { list_leads_needing_attention: async () => { throw new Error("boom with a stack trace SECRETSTACK"); } } }), "unavailable", W.unavailable, "unavailable: a handler that throws says wait and try again, with no detail", "SECRETSTACK");
+said(await proto({ handlers: { list_leads_needing_attention: async () => { throw new Error("boom with a stack trace SECRETSTACK"); } } }), "unavailable", W.tool_failed, "unavailable: a handler that throws says wait and try again, with no detail", "SECRETSTACK");
 
 // The whole answers: 429, the Retry-After header, the message.
 const un = w.W.mcpUnavailable();
 ok(un.status === 429 && un.headers.get("Retry-After") === "60" && (await un.text()) === JSON.stringify({ error: "unavailable", message: W.unavailable }), "mcpUnavailable: 429, Retry-After 60, the message");
 const bu = w.W.mcpBusy("burst");
-ok(bu.status === 429 && bu.headers.get("Retry-After") === "60" && (await bu.text()) === JSON.stringify({ error: "busy", message: W.unavailable }), "mcpBusy (burst): 429, Retry-After 60, the message");
+ok(bu.status === 429 && bu.headers.get("Retry-After") === "60" && (await bu.text()) === JSON.stringify({ error: "busy", message: W.busy }), "mcpBusy (burst): 429, Retry-After 60, its own message");
+const tf = w.W.mcpUnavailable("tool");
+ok(tf.status === 429 && (await tf.text()) === JSON.stringify({ error: "unavailable", message: W.tool_failed }), "a tool that threw: its own message, different from the data message");
+ok(W.unavailable !== W.tool_failed && W.busy !== W.busy_limit && W.unavailable !== W.busy && W.failed !== W.tool_failed && W.failed !== W.unavailable, "unavailable, tool failed, busy (burst), busy (limit) and failed are five different messages");
 const bu2 = w.W.mcpBusy("day");
-ok(bu2.status === 429 && bu2.headers.get("Retry-After") === "600", "mcpBusy (a limit): 429, Retry-After 600");
+ok(bu2.status === 429 && bu2.headers.get("Retry-After") === "600" && (await bu2.text()) === JSON.stringify({ error: "busy", message: W.busy_limit }), "mcpBusy (a limit): 429, Retry-After 600, its own message");
 // The words in the Worker and in the protocol file stay the same text.
-ok(mod.MCP_ERROR_WORDS.unavailable === W.unavailable && mod.MCP_ERROR_WORDS.busy === W.unavailable && mod.MCP_ERROR_WORDS.area_off === W.area_off && mod.MCP_ERROR_WORDS.draft_off === W.draft_off, "the words of the protocol file are the words of this test");
+ok(mod.MCP_ERROR_WORDS.unavailable === W.unavailable && mod.MCP_ERROR_WORDS.busy === W.busy && mod.MCP_ERROR_WORDS.busy_limit === W.busy_limit && mod.MCP_ERROR_WORDS.tool_failed === W.tool_failed && mod.MCP_ERROR_WORDS.failed === W.failed && mod.MCP_ERROR_WORDS.area_off === W.area_off && mod.MCP_ERROR_WORDS.draft_off === W.draft_off, "the words of the protocol file are the words of this test");
 ok(JSON.parse(JSON.stringify(mod.MCP_ERROR_WORDS)).range === W.range, "the range words");
 // No message has a long dash, an en dash or a line break.
 ok(Object.values(mod.MCP_ERROR_WORDS).every((m) => !/[\u2013\u2014\n]/.test(m)), "no long dash, no en dash, no line break in any message");

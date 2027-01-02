@@ -106,7 +106,7 @@ const api = (w, who, method, path, body) => w.send(Object.assign({ origin: API, 
   const c = await connectApp(w2, w2.A.google()); if (c.failed) { throw new Error("connect failed: " + c.failed); }
   await api(w2, w2.A.google(), "DELETE", "/api/clients/biz_1/claude/connection?everyone=1");
   const g = w2.d.all("SELECT arg_names FROM ai_action_log WHERE client_id = 'biz_1' AND tool = 'disconnect'");
-  ok(g.length === 1 && g[0].arg_names === JSON.stringify(["by:owner:owner1@example.test", "ended:1"]), "X4. an owner who signed in with Google is named by the Google address", g);
+  ok(g.length === 1 && g[0].arg_names === JSON.stringify(["by:owner:ref-d7d5d03f8106", "ended:1"]) && g[0].arg_names.indexOf("@") === -1 && g[0].arg_names.indexOf("example.test") === -1, "X4/F5. an owner who signed in with Google is named by an opaque reference: no email address is written to the log", g);
 }
 
 T.done();

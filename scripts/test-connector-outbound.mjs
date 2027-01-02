@@ -268,6 +268,20 @@ try {
 }
 
 // ======================================================================
+// PINS (fresh review 2027-01-02, items E and the phone line): removing any one of these turns this file red.
+// The four routers that hand the social modules their outside fetch refuse on the flag in their FIRST statement, and each
+// one is also called with the flag set by the generic block above (it must throw, nothing may leave).
+// The phone add-on's retention job runs only on the clock's purge tick and only while PHONE_VOICE_ENABLED is exactly "1".
+// ======================================================================
+{
+  const PINNED = ["handleMetaWebhookRoute", "handleMetaDeletionRoute", "bsRoute", "handleFetchRoutes"];
+  PINNED.forEach((n) => ok(guarded(n), "PIN: " + n + " refuses on the flag in its first statement"));
+  ok(PINNED.every((n) => GUARDED.indexOf(n) !== -1), "PIN: the four routers are in the list the flagged call block runs");
+  ok(/if \(event && event\.cron === MCP_LIMITS\.purgeCron\) \{[^\n]*\n\s*[^\n]*\n\s*if \(String\(env\.PHONE_VOICE_ENABLED \|\| ""\) === "1"\) \{ await phoneRetentionTick\(env, ctx\); \}\n\s*return;/.test(CODE) && usesOf("phoneRetentionTick").length === 1 && usesOf("phoneRetentionTick")[0].at > SCHEDULED[0] && usesOf("phoneRetentionTick")[0].at < SCHEDULED[1],
+    "PIN: phoneRetentionTick is called in ONE place, inside the scheduled entry's purge branch, and only while PHONE_VOICE_ENABLED is exactly \"1\"");
+}
+
+// ======================================================================
 // B1: THE FLAG AS A SETTING OF THE LIVE WORKER IS A MISTAKE, and it is loud.
 // ======================================================================
 {

@@ -53,8 +53,10 @@ export const MCP_ERROR_WORDS = Object.freeze({
     not_found_record: "No record with that id was found in this business. List the records again to get a current id.",
     not_found_tool: "There is no tool with that name in Apex.",
     not_available: "This tool is not available right now.",
-    unavailable: "Apex could not answer right now. Wait and try again.",
-    busy: "Apex could not answer right now. Wait and try again.",
+    unavailable: "Apex could not reach its data right now. Wait a minute and try again.",
+    tool_failed: "A tool of Apex stopped with an error. Check the record in Apex before asking again, then try again.",
+    busy: "Too many requests were sent in a short time. Wait a minute and try again.",
+    busy_limit: "Apex is paused for your business for now. Try again in about ten minutes, or tomorrow.",
     failed: "Apex could not finish this request. Open Apex and check the record before asking again.",
     range: "Ask for at most 62 days at a time, with the first date before the last.",
     cursor: "Start again without the cursor."
@@ -131,7 +133,7 @@ async function callTool(params, options) {
     } catch (e) {
         // The caller throws this answer away and answers "unavailable" itself.
         options.onfail(e);
-        return toolError("unavailable", MCP_ERROR_WORDS.unavailable);
+        return toolError("unavailable", MCP_ERROR_WORDS.tool_failed);
     }
 }
 

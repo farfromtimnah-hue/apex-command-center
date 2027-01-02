@@ -49,8 +49,8 @@ const switches = (w, id) => { const u = aiUser(w, id); return AREAS.map((a) => u
 const logRows = (w, biz) => w.d.all("SELECT * FROM ai_action_log WHERE client_id = ? ORDER BY seq", biz || "biz_1");
 const snapshot = (w) => JSON.stringify([w.d.all("SELECT * FROM ai_connections ORDER BY id"), w.d.all("SELECT * FROM ai_users ORDER BY id"), w.d.all("SELECT * FROM ai_action_log ORDER BY client_id, seq"), w.d.all("SELECT * FROM ai_auth_requests ORDER BY id")]);
 const ours = (w, from) => w.d.statements.slice(from || 0).filter((q) => STATEMENTS.indexOf(q) !== -1);
-const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}';
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}';
+const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}';
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const isOk = (r) => r.status === 200 && r.text === '{"ok":true}';
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 

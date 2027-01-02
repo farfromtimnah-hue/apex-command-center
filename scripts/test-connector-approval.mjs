@@ -27,7 +27,7 @@ const requests = (w) => w.d.all("SELECT * FROM ai_auth_requests ORDER BY created
 const connections = (w) => w.d.all("SELECT * FROM ai_connections ORDER BY approved_at, id");
 const aiUsers = (w) => w.d.all("SELECT * FROM ai_users ORDER BY created_at, id");
 const isExpired = (r) => r.status === 400 && r.json && r.json.code === "expired";
-const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}';
+const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}';
 const BROWSER_LINE = "This request was not started in this browser. Start again from Claude.";
 const isBrowserPage = (r) => r.status === 400 && r.text.indexOf(BROWSER_LINE) !== -1 && r.text.indexOf("Este pedido não foi iniciado neste navegador. Comece novamente pelo Claude.") !== -1 && r.headers.get("Location") === null;
 const b64 = (o) => Buffer.from(JSON.stringify(o), "utf8").toString("base64url");

@@ -12,8 +12,10 @@ const ok = T.ok;
 const S = mod.MCP_STATEMENTS;
 const BIZ = (id) => "mcpb:" + id;
 const minuteOf = (ms) => new Date(ms).toISOString().slice(0, 16);
-const isBusy = (r) => r.status === 429 && r.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}';
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}';
+// Two busy answers: a burst refusal (Retry-After 60) and a daily or count refusal (Retry-After 600), each with its own fixed words.
+const BUSY_TEXT = { "60": '{"error":"busy","message":"Too many requests were sent in a short time. Wait a minute and try again."}', "600": '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}' };
+const isBusy = (r) => r.status === 429 && !!r.headers && r.text === BUSY_TEXT[r.headers.get("Retry-After")];
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const DISCOVER = { jsonrpc: "2.0", id: 7, method: "server/discover" };
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 const START = clock.now;

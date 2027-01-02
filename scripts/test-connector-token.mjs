@@ -157,7 +157,7 @@ const refresh = (w, token, over) => post(w, Object.assign({ grant_type: "refresh
 const conn = (w, id) => w.d.all("SELECT * FROM ai_connections WHERE id = ?", id)[0];
 const aiUser = (w, id) => w.d.all("SELECT * FROM ai_users WHERE id = ?", id)[0];
 const isGrant = (r) => r.status === 400 && r.text === '{"error":"invalid_grant"}' && r.headers.get("Cache-Control") === "no-store";
-const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not answer right now. Wait and try again."}';
+const isUnavailable = (r) => r.status === 429 && r.text === '{"error":"unavailable","message":"Apex could not reach its data right now. Wait a minute and try again."}';
 const PING = { jsonrpc: "2.0", id: 1, method: "ping" };
 const mcp = (w, token) => w.send({ body: PING, token: token });
 const STATEMENTS = Object.values(mod.MCP_STATEMENTS);
@@ -458,7 +458,7 @@ await named("refresh_over_net_pauses_business", async (say) => {
   knob.rows = undefined;
   say(r.status === 200, "the refresh that measured 201 rows is still answered", r.status);
   say(w.ns.rows("mcpb:biz_1").some((x) => x.kind === "mcp_paused:" + today()), "a refresh whose measured rows read is over rowsPerCall pauses the business", w.ns.rows("mcpb:biz_1"));
-  const isBusy = (x) => x.status === 429 && x.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}';
+  const isBusy = (x) => x.status === 429 && x.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}';
   say(isBusy(await refresh(w, r.json.refresh_token)) && isBusy(await mcp(w, r.json.access_token)), "the next refresh and the next /mcp call of that business answer BUSY");
   w.W.MCP_REFUSED.clear();
   say(isBusy(await refresh(w, r.json.refresh_token)) && isBusy(await mcp(w, r.json.access_token)), "also when the memory of this running copy is empty (the object holds the pause)");

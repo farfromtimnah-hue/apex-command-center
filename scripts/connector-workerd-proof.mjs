@@ -645,7 +645,7 @@ while (counted < BURST_PER_MINUTE) {
   if (r.status !== 200) { wrong++; }
 }
 ok(wrong === 0, "calls up to the " + BURST_PER_MINUTE + "th of the business in one minute pass (" + counted + " counted)", wrong + " did not");
-const isBurst = (a) => a.status === 429 && a.text === '{"error":"busy","message":"Apex could not answer right now. Wait and try again."}' && a.headers.get("Retry-After") === "60";
+const isBurst = (a) => a.status === 429 && a.text === '{"error":"busy","message":"Apex is paused for your business for now. Try again in about ten minutes, or tomorrow."}' && a.headers.get("Retry-After") === "60";
 r = await post(w, PING, null, good);
 show("the 21st call of the minute", r);
 ok(isBurst(r), "the 21st call of the business in that minute answers BUSY with Retry-After 60", r.status + " " + r.text + " " + r.headers.get("Retry-After"));

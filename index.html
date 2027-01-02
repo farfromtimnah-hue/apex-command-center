@@ -398,6 +398,13 @@
       color: var(--muted);
     }
 
+    /* Legal footer and the one line about the app (same pattern as the legal footer of portal.html). */
+    .home-about { text-align: center; font-size: 13px; line-height: 1.5; margin: 14px auto 0; width: calc(100% - 40px); max-width: 420px; padding: 14px 18px; color: rgba(255,255,255,0.78); }
+    .legal-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 0 16px 6px; font-size: 12px; }
+    .legal-footer a { color: rgba(255,255,255,0.78); text-decoration: underline; font-size: 12px; }
+    .legal-footer a:hover { color: #fff; }
+    .legal-sep { color: rgba(255,255,255,0.78); opacity: 0.6; }
+
     /* ---------- Ken Burns background ---------- */
     @keyframes kenburns {
       from { transform: scale(1.0) translate(0, 0); }
@@ -565,6 +572,10 @@
       <span class="show-pt"><a href="https://apex.resonateai.online/join/pt/?src=signin&amp;lang=pt" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">Novo no Apex? Ver o meu preço</a></span>
       <span class="show-en"><a href="https://apex.resonateai.online/join/?src=signin" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;" onclick="return apexJoinLinkOpen(this);">New to Apex? Find my price</a></span>
     </p>
+    <p class="client-login-panel home-about">
+      <span class="show-pt">O Apex Command Center &eacute; um sistema para empresas de servi&ccedil;os: leads, or&ccedil;amentos, contratos, faturas e agendamento de posts. Uma empresa pode conectar o seu pr&oacute;prio canal do YouTube para o Apex publicar os v&iacute;deos que ela agenda e ler as estat&iacute;sticas desse mesmo canal.</span>
+      <span class="show-en">Apex Command Center is a business system for service companies: leads, estimates, contracts, invoices and scheduled social posts. A business can connect its own YouTube channel so Apex publishes the videos it schedules and reads that same channel's own statistics.</span>
+    </p>
   </main>
 
   <script>
@@ -579,6 +590,17 @@
     }
   </script>
 
+  <footer class="legal-footer">
+    <a href="privacy.html" target="_blank" rel="noopener">
+      <span class="show-pt">Pol&iacute;tica de Privacidade</span>
+      <span class="show-en">Privacy Policy</span>
+    </a>
+    <span class="legal-sep">&middot;</span>
+    <a href="terms.html" target="_blank" rel="noopener">
+      <span class="show-pt">Termos de Uso</span>
+      <span class="show-en">Terms of Use</span>
+    </a>
+  </footer>
   <footer>
     <span class="show-pt">&copy; 2025 Apex Business &amp; Leadership. Todos os direitos reservados.</span>
     <span class="show-en">&copy; 2025 Apex Business &amp; Leadership. All rights reserved.</span>

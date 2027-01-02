@@ -8,7 +8,7 @@
 import { socialBusinessOf, socialGate, clientActor, SCHEDULER_BUSINESS, CLIENT_UPLOAD_BYTES_CAP, faultReply } from "./social-business.mjs";
 import { youtubeCanUpload } from "./social-youtube-scopes.mjs";
 import { withYoutube } from "./social-youtube-publish.mjs";
-import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf } from "./social-publish.mjs";
+import { FORMATS, FORMAT_NETWORK, YT_FORMAT, YT_PRIVACY, cleanTitle, hasAngle, utf8Bytes, ZONE, DAILY_CAP_DEFAULT, DAILY_CAP_MAX, RETRY_CAP_MS, LIMITS, cleanCaption, parseIdList, orderMedia, easternToUtc, easternText, formatEastern12, checkLeadTime, approvalHash, isHumanApprover, validateItem, reasonOf, kidsAnswerOf } from "./social-publish.mjs";
 import { sniffMedia, fingerprint, sha256Bytes, signMediaLink, verifyMediaLink, MEDIA_LIMITS, mediaKey } from "./social-media.mjs";
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -81,19 +81,36 @@ function itemOut(r, marked, yt) {
         status: r.status, approved_by: r.approved_by, approved_at: r.approved_at, post_url: r.post_url, published_at: r.published_at,
         error_code: r.error_code, reason, unknown_outcome: !!r.unknown_outcome, attempts: r.attempts, next_attempt_at: r.next_attempt_at, updated_at: r.updated_at,
         reapprove: !!(marked && marked.has(r.id) && r.status === "draft"), cover_ms: Number(r.cover_ms) || 0,
-        yt: r.format === YT_FORMAT && yt ? { title: yt.title, privacy: yt.privacy, synthetic: !!yt.synthetic } : null
+        yt: r.format === YT_FORMAT && yt ? { title: yt.title, privacy: yt.privacy, synthetic: !!yt.synthetic, made_for_kids: kidsAnswerOf(yt.made_for_kids) === null ? null : kidsAnswerOf(yt.made_for_kids) === 1 } : null
     };
 }
 // The video settings of YouTube items, by item id. Only asked when there is a YouTube item (so a business before the migration never queries it).
 async function ytRows(env, biz, rows) {
     const ids = rows.filter((r) => r.format === YT_FORMAT).map((r) => r.id);
     if (!ids.length) { return new Map(); }
+    const where = " FROM sched_youtube_post WHERE business_id = ? AND item_id IN (" + ids.map(() => "?").join(",") + ")";
     try {
-        const list = (await env.DB.prepare("SELECT item_id, title, privacy, synthetic FROM sched_youtube_post WHERE business_id = ? AND item_id IN (" + ids.map(() => "?").join(",") + ")").bind(biz, ...ids).all()).results || [];
+        const list = (await env.DB.prepare("SELECT item_id, title, privacy, synthetic, made_for_kids" + where).bind(biz, ...ids).all()).results || [];
+        return new Map(list.map((x) => [x.item_id, x]));
+    } catch (e) {
+        // The made_for_kids column may not exist yet (migration 2027-01-02_youtube_made_for_kids.sql): read without it, every video then reads as "not answered".
+        console.error("social posts: reading the YouTube settings with made_for_kids failed for " + ids.length + " item(s); reading without it");
+    }
+    try {
+        const list = (await env.DB.prepare("SELECT item_id, title, privacy, synthetic" + where).bind(biz, ...ids).all()).results || [];
         return new Map(list.map((x) => [x.item_id, x]));
     } catch (e) { return new Map(); }
 }
 async function outOf(env, biz, r, marked) { return itemOut(r, marked, (await ytRows(env, biz, [r])).get(r.id)); }
+// A write of the "Made for kids" answer failed. Says which statement, why, and that nothing was saved (the batch is all or none).
+const kidsWriteFailed = (deps, e, what) => {
+    const missing = /made_for_kids/i.test(String(e && e.message));
+    console.error("made for kids save failed: " + what + (missing ? " (column missing)" : ""));
+    return deps.jsonErr2(
+        missing ? "Não foi possível salvar a resposta de \"Feito para crianças\": a coluna made_for_kids ainda não existe no banco (falta aplicar a migração 2027-01-02_youtube_made_for_kids.sql). Nada foi salvo." : "Não foi possível salvar a resposta de \"Feito para crianças\" (" + what + "). Nada foi salvo.",
+        missing ? "Could not save the \"Made for kids\" answer: the made_for_kids column is not in the database yet (migration 2027-01-02_youtube_made_for_kids.sql has not been applied). Nothing was saved." : "Could not save the \"Made for kids\" answer (" + what + "). Nothing was saved.",
+        503, { field: "made_for_kids", column_missing: missing });
+};
 const ytTableReady = async (env, biz) => { try { await env.DB.prepare("SELECT 1 AS ok FROM sched_youtube_post WHERE business_id = ? LIMIT 1").bind(biz).first(); return true; } catch (e) { return false; } };
 const ytOf = (env, biz, id) => env.DB.prepare("SELECT * FROM sched_youtube_post WHERE item_id = ? AND business_id = ?").bind(id, biz).first();
 // The item with its video settings on it: the shape validateItem and approvalHash read.
@@ -256,6 +273,11 @@ async function createAction(env, deps, biz, body, actor, ms) {
                 await log(env, biz, null, actor, "error", "yt create refused: privacy " + String(y.privacy).slice(0, 40), null, ms);
                 return bad(deps);
             }
+            // "Made for kids": true, false, or left out (a draft not yet answered). NO default. Scheduling refuses a video with no answer.
+            if (y.made_for_kids !== undefined && y.made_for_kids !== null && typeof y.made_for_kids !== "boolean") {
+                await log(env, biz, null, actor, "error", "yt create refused: made_for_kids is a " + typeof y.made_for_kids + ", not true or false", null, ms);
+                return deps.jsonErr2("\"Feito para crianças\" deve ser Sim ou Não.", "\"Made for kids\" must be Yes or No.", 400, { field: "made_for_kids", language: y.language });
+            }
             const conn = await env.DB.prepare("SELECT id FROM social_connection WHERE business_id = ? AND network = 'youtube' AND language = ?").bind(biz, y.language).first();
             if (!conn) { return bad(deps); }
             // The file comes from the video's own list, or from the same language's other post.
@@ -263,7 +285,7 @@ async function createAction(env, deps, biz, body, actor, ms) {
             const ids = Array.isArray(y.media_ids) ? y.media_ids : mine ? mine.media_ids : null;
             if (!ids || ids.length !== 1 || typeof ids[0] !== "string" || !ID_RE.test(ids[0])) { return bad(deps); }
             if ((await mediaFor(env, biz, ids)).length !== 1) { return bad(deps); }
-            videos.push({ language: y.language, title: ttl, description: desc, privacy, synthetic: y.synthetic === true, connection_id: conn.id, media_ids: ids, local: gt.local, ms: gt.ms });
+            videos.push({ language: y.language, title: ttl, description: desc, privacy, synthetic: y.synthetic === true, kids: y.made_for_kids === true ? 1 : y.made_for_kids === false ? 0 : null, connection_id: conn.id, media_ids: ids, local: gt.local, ms: gt.ms });
         }
     }
     // One env.DB.batch: the group, its items, their log rows and the YouTube videos are all saved or none are (S2).
@@ -298,11 +320,12 @@ async function createAction(env, deps, biz, body, actor, ms) {
         ytIds.push(id);
         stmts.push(env.DB.prepare("INSERT INTO sched_item (id, business_id, group_id, connection_id, format, caption, media_ids, alt_texts, scheduled_for_ms, scheduled_local, tz, status, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'person', ?, ?, ?)")
             .bind(id, biz, groupId, p.connection_id, YT_FORMAT, p.description, JSON.stringify(p.media_ids), JSON.stringify([""]), p.ms, p.local, ZONE, actor, iso(ms), iso(ms)));
-        stmts.push(env.DB.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, put_started, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)").bind(id, biz, p.title, p.privacy, p.synthetic ? 1 : 0, iso(ms), iso(ms)));
+        stmts.push(env.DB.prepare("INSERT INTO sched_youtube_post (item_id, business_id, title, privacy, synthetic, made_for_kids, put_started, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)").bind(id, biz, p.title, p.privacy, p.synthetic ? 1 : 0, p.kids, iso(ms), iso(ms)));
         stmts.push(logStmt(env, biz, id, actor, "create", p.connection_id + " " + YT_FORMAT, null, ms));
         if (p.privacy !== YT_DEFAULT_PRIVACY) { stmts.push(logStmt(env, biz, id, actor, "yt_privacy", "chosen on purpose: " + p.privacy, null, ms)); }
     }
-    await env.DB.batch(stmts);
+    try { await env.DB.batch(stmts); }
+    catch (e) { if (videos.length) { return kidsWriteFailed(deps, e, "create " + videos.length + " YouTube video" + (videos.length === 1 ? "" : "s")); } throw e; }
     const out = [];
     for (const id of ids) { out.push(itemOut(await getItem(env, biz, id))); }
     const outYt = [];
@@ -323,21 +346,37 @@ async function updateAction(env, deps, biz, body, actor, ms) {
     if (row.format === YT_FORMAT) {
         yt = await ytOf(env, biz, row.id);
         if (!yt) { return bad(deps); }
-        ytNew = { title: yt.title, privacy: yt.privacy, synthetic: yt.synthetic ? 1 : 0 };
+        ytNew = { title: yt.title, privacy: yt.privacy, synthetic: yt.synthetic ? 1 : 0, kids: kidsAnswerOf(yt.made_for_kids) };
         if (body.yt_title !== undefined) { const ttl = typeof body.yt_title === "string" ? cleanTitle(body.yt_title) : ""; if (!ttl || Array.from(ttl).length > YT.titleMax || hasAngle(ttl)) { return bad(deps); } ytNew.title = ttl; }
         if (body.yt_privacy !== undefined) { if (!YT_PRIVACY.includes(body.yt_privacy)) { await log(env, biz, row.id, actor, "error", "yt edit refused: privacy " + String(body.yt_privacy).slice(0, 40), null, ms); return bad(deps); } ytNew.privacy = body.yt_privacy; }
         if (body.yt_synthetic !== undefined) { if (typeof body.yt_synthetic !== "boolean") { return bad(deps); } ytNew.synthetic = body.yt_synthetic ? 1 : 0; }
+        // Only a real Yes or No is stored. Leaving it out keeps the answer as it is (a video never answered stays unanswered).
+        if (body.yt_made_for_kids !== undefined) {
+            if (typeof body.yt_made_for_kids !== "boolean") {
+                await log(env, biz, row.id, actor, "error", "yt edit refused: yt_made_for_kids is a " + (body.yt_made_for_kids === null ? "null" : typeof body.yt_made_for_kids) + ", not true or false", null, ms);
+                return deps.jsonErr2("\"Feito para crianças\" deve ser Sim ou Não.", "\"Made for kids\" must be Yes or No.", 400, { field: "made_for_kids", item_id: row.id });
+            }
+            ytNew.kids = body.yt_made_for_kids ? 1 : 0;
+        }
         if (utf8Bytes(v.caption) > YT.descMax || hasAngle(v.caption)) { return bad(deps); }
     }
-    const ytChanged = !!ytNew && (ytNew.title !== yt.title || ytNew.privacy !== yt.privacy || ytNew.synthetic !== (yt.synthetic ? 1 : 0));
+    const kidsChanged = !!ytNew && ytNew.kids !== kidsAnswerOf(yt.made_for_kids);
+    const ytChanged = !!ytNew && (ytNew.title !== yt.title || ytNew.privacy !== yt.privacy || ytNew.synthetic !== (yt.synthetic ? 1 : 0) || kidsChanged);
     const changed = ytChanged || v.connection_id !== row.connection_id || v.format !== row.format || v.caption !== cleanCaption(row.caption) || JSON.stringify(v.media_ids) !== JSON.stringify(parseIdList(row.media_ids)) || v.scheduled_for_ms !== row.scheduled_for_ms || v.cover_ms !== (Number(row.cover_ms) || 0);
     const reset = !!row.approved_by && changed;
+    // The answer is written FIRST and alone: if its column is missing nothing else has been changed, and the person is told so. A later
+    // refusal of the edit leaves an answer that no longer matches the approved hash, so the video is held, never posted on a guess.
+    if (kidsChanged) {
+        try { await env.DB.prepare("UPDATE sched_youtube_post SET made_for_kids = ?, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(ytNew.kids, iso(ms), row.id, biz).run(); }
+        catch (e) { return kidsWriteFailed(deps, e, "edit of item " + row.id); }
+    }
     const res = await env.DB.prepare("UPDATE sched_item SET connection_id = ?, format = ?, caption = ?, media_ids = ?, alt_texts = ?, scheduled_for_ms = ?, scheduled_local = ?, status = ?, approved_by = ?, approved_at = ?, approved_hash = ?, error_code = ?, error_text = ?, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?")
         .bind(v.connection_id, v.format, v.caption, JSON.stringify(v.media_ids), JSON.stringify(v.alt_texts), v.scheduled_for_ms, v.scheduled_local, reset ? "draft" : row.status, reset ? null : row.approved_by, reset ? null : row.approved_at, reset ? null : row.approved_hash, reset ? null : row.error_code, reset ? null : row.error_text, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }
     if (v.cover_ms !== (Number(row.cover_ms) || 0)) { await env.DB.prepare("UPDATE sched_item SET cover_ms = ? WHERE id = ? AND business_id = ?").bind(v.cover_ms, row.id, biz).run(); }
     if (ytChanged && ytNew.privacy !== yt.privacy) { await log(env, biz, row.id, actor, "yt_privacy", yt.privacy + " to " + ytNew.privacy, null, ms); }
     if (ytChanged) { await env.DB.prepare("UPDATE sched_youtube_post SET title = ?, privacy = ?, synthetic = ?, updated_at = ? WHERE item_id = ? AND business_id = ?").bind(ytNew.title, ytNew.privacy, ytNew.synthetic, iso(ms), row.id, biz).run(); }
+    if (kidsChanged) { await log(env, biz, row.id, actor, "yt_made_for_kids", (kidsAnswerOf(yt.made_for_kids) === null ? "unanswered" : kidsAnswerOf(yt.made_for_kids) ? "yes" : "no") + " to " + (ytNew.kids ? "yes" : "no"), null, ms); }
     await log(env, biz, row.id, actor, "edit", reset ? "changed, approve again" : "edited", null, ms);
     return deps.jsonOk({ item: Object.assign(await outOf(env, biz, await getItem(env, biz, row.id)), { reapprove: reset }), approval_reset: reset });
 }
@@ -444,7 +483,13 @@ async function retryNowAction(env, deps, biz, body, actor, ms) {
     if (!row.approved_by || !row.approved_hash) { return deps.jsonErr2("Aprove o post de novo.", "Approve the post again.", 409); }
     if (ms > Number(row.scheduled_for_ms) + RETRY_CAP_MS) { return deps.jsonErr2("Passou de 2 horas do horário. Duplique e agende de novo.", "More than 2 hours past the time. Duplicate it and schedule again.", 409); }
     const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
-    if ((await approvalHash(await withYt(env, biz, row), media)) !== row.approved_hash) { return deps.jsonErr2("O post mudou depois da aprovação. Aprove de novo.", "The post changed after approval. Approve again.", 409); }
+    const fullRow = await withYt(env, biz, row);
+    // A YouTube video with no "Made for kids" answer is never retried: it would only be held again. Say why, naming the post.
+    if (row.format === YT_FORMAT && kidsAnswerOf(fullRow.yt_made_for_kids) === null) {
+        const nm = Array.from(cleanTitle(fullRow.yt_title)).slice(0, 40).join("");
+        return deps.jsonErr2("O vídeo \"" + nm + "\" ainda não tem a resposta de \"Feito para crianças\". Abra o post, escolha Sim ou Não e aprove de novo.", "The video \"" + nm + "\" has no answer to \"Made for kids\" yet. Open the post, choose Yes or No, and approve it again.", 409, { field: "made_for_kids", item_id: row.id });
+    }
+    if ((await approvalHash(fullRow, media)) !== row.approved_hash) { return deps.jsonErr2("O post mudou depois da aprovação. Aprove de novo.", "The post changed after approval. Approve again.", 409); }
     const keepContainer = row.status === "retry" ? row.container_id : null;
     const res = await env.DB.prepare("UPDATE sched_item SET status = 'retry', attempts = 0, next_attempt_at = ?, lock_until = NULL, unknown_outcome = 0, container_id = ?, error_code = NULL, error_text = NULL, updated_at = ? WHERE id = ? AND business_id = ? AND status = ?").bind(ms, keepContainer, iso(ms), row.id, biz, row.status).run();
     if (res.meta.changes !== 1) { return deps.jsonErr2("O post mudou. Abra de novo.", "The post changed. Open it again.", 409); }

@@ -33,7 +33,9 @@ export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80001, 80002, 80
 export const ID = /^[0-9]+(_[0-9]+)?$/;
 // Ids the runner finds by itself from its own reads and keeps in the ledger as plain, non secret ids (never a token).
 export const FOUND_KEYS = ["testPostId", "igMediaId", "pageCommentIds", "igCommentIds", "pagePsid", "igsid"];
-const DAY_MS = 24 * 60 * 60 * 1000;
+// Meta's window to answer a person is 24 hours; the runner refuses above 23 (a safety margin), when it finds the id and again when it sends.
+const WINDOW_MS = 23 * 60 * 60 * 1000;
+const maskId = (id) => "..." + String(id).slice(-4);
 
 // How each missing id is found. need: targets the read itself needs. deps: ids found first. perm: the permission the read is recorded
 // under (a counted read like any other). list: a list of ids (else one id, the FIRST item). zero: what real event creates the id.
@@ -114,7 +116,7 @@ export const PLAN = [
           api.call({ step: "comment reply POST", method: "POST", path: "/" + t.pageCommentIds[k % t.pageCommentIds.length] + "/comments", params: { message: t.replyMessages[k % t.replyMessages.length] }, counted: true }) } },
     { permission: "pages_messaging", token: "page",
       reads: [{ name: "page/conversations", need: ["pageId"], path: (t) => P(t) + "/conversations", params: () => ({ fields: "id,updated_time", limit: 5 }) }],
-      write: { need: ["pageId", "pagePsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
+      write: { window: "pagePsid", need: ["pageId", "pagePsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
           api.call({ step: "page/messages POST", method: "POST", path: P(t) + "/messages",
               params: { recipient: { id: t.pagePsid }, messaging_type: "RESPONSE", message: { text: t.dmMessages[k % t.dmMessages.length] } }, counted: true }) } },
     { permission: "read_insights", token: "page",
@@ -138,7 +140,7 @@ export const PLAN = [
       } } },
     { permission: "instagram_manage_messages", token: "page",
       reads: [{ name: "page/conversations instagram", need: ["pageId"], path: (t) => P(t) + "/conversations", params: () => ({ platform: "instagram", fields: "id,updated_time", limit: 5 }) }],
-      write: { need: ["igId", "igsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
+      write: { window: "igsid", need: ["igId", "igsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
           api.call({ step: "ig/messages POST", method: "POST", path: G(t) + "/messages", params: { recipient: { id: t.igsid }, message: { text: t.dmMessages[k % t.dmMessages.length] } }, counted: true }) } },
     { permission: "instagram_manage_comments", token: "page",
       reads: [
@@ -187,7 +189,7 @@ export class Stats {
         return this.stats.get(perm);
     }
     apply(ev) {
-        if (ev.type === "call" && ev.permission && ev.permission !== "_setup") {
+        if (ev.type === "call" && ev.permission && !ev.permission.startsWith("_")) {
             const s = this.stat(ev.permission);
             s.made++; s.last = Math.max(s.last, ev.ts || 0); s.blocked = null;
             s.stepOk[ev.step] = (s.stepOk[ev.step] || 0) + (ev.ok ? 1 : 0);
@@ -336,13 +338,24 @@ export async function runPermissions(x) {
     let paused = null;
     // Ids this run has read from Meta (per id kind), so a read already made in this run is never made twice.
     const seen = {};
+    const nowMs = () => (led.now ? led.now() : Date.now());
     const evalRead = (f, r) => {
         const data = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
         const picked = r.ok ? f.pick(data, targets) : { ids: [] };
         return { ok: r.ok, status: r.status, code: r.ok ? null : r.code, message: r.ok ? null : r.message, items: data.length, ids: picked.ids || [], lastInboundMs: picked.extra && picked.extra.lastInboundMs };
     };
+    // A stored id stays: the id found first is kept, so a later read ("newest") that lands on a post or media the runner made itself
+    // never replaces it. A conversation id is replaced only when its stored message is too old to answer.
+    const storedOk = (key) => {
+        const f = FIND[key], v = led.found[key];
+        if (!(f.list ? Array.isArray(v) && v.length : typeof v === "string" && v)) { return false; }
+        if (!f.window) { return true; }
+        const ms = led.found[key + "LastInboundMs"];
+        return Number.isFinite(ms) && nowMs() - ms <= WINDOW_MS;
+    };
     const keep = (key, res) => {
         const f = FIND[key];
+        if (storedOk(key)) { return; }
         const value = f.list ? res.ids : res.ids[0];
         if (JSON.stringify(led.found[key]) !== JSON.stringify(value) || (res.lastInboundMs !== undefined && led.found[key + "LastInboundMs"] !== res.lastInboundMs)) {
             led.add({ type: "found", key, value, lastInboundMs: res.lastInboundMs, source: "GET " + f.path(targets).replace(/[0-9]+/g, "{id}") });
@@ -351,12 +364,14 @@ export async function runPermissions(x) {
 
     // One counted or uncounted Graph call, written to the ledger. The permission is named by the caller, so a read made to find an id
     // is recorded under the permission that read belongs to, even while another permission is the one being worked on.
-    const doCall = async (permission, kind, tokenKind, token, { step, method, path: pth, params, counted }) => {
+    const doCall = async (permission0, kind, tokenKind, token, { step, method, path: pth, params, counted, deriveFor }) => {
         if (x.budget) {
             if (x.budget.calls <= 0) { return { ok: false, budget: true, status: 0, code: null, message: "the call budget of this request is used" }; }
             x.budget.calls--;
         }
         const r = await graph(ctx, token, method, pth, params);
+        // a read made only to FIND an id that fails is not a failure of the permission it belongs to (it must not eat that permission's failure cap)
+        const permission = deriveFor && !r.ok ? "_derive" : permission0;
         let items = null, empty = false;
         if (r.ok && Array.isArray(r.data.data)) { items = r.data.data.length; empty = items === 0 && method === "GET"; }
         const query = method === "GET" && Object.keys(params).length ? "?" + new URLSearchParams(params).toString() : "";
@@ -372,7 +387,7 @@ export async function runPermissions(x) {
                 if (key === "igsid" && params.platform !== "instagram") { continue; }
                 if (key === "pagePsid" && params.platform === "instagram") { continue; }
                 const res = evalRead(f, r);
-                if (!res.ok || res.items === 0 || res.ids.length) { seen[key] = res; if (res.ok && res.ids.length) { keep(key, res); } }
+                if (!res.ok || res.items === 0 || res.ids.length) { seen[key] = res; if (res.ok && res.ids.length && !f.window) { keep(key, res); } }
             }
         }
         await x.pause();
@@ -387,10 +402,16 @@ export async function runPermissions(x) {
         if (have(key)) { return null; }
         const f = FIND[key];
         const lead = key + " was not given and cannot be found: ";
+        if (storedOk(key)) {
+            targets[key] = led.found[key];
+            if (f.window) { targets[key + "LastInboundMs"] = led.found[key + "LastInboundMs"]; }
+            x.err("REUSED " + key + " " + (f.window ? maskId(targets[key]) : f.list ? targets[key].join(",") : targets[key]) + " from the ledger (found earlier; no read made)");
+            return null;
+        }
         for (const d of f.deps) { const r = await deriveId(d); if (r) { return r.refuse ? { refuse: lead + "it needs " + d + ", which cannot be found (" + r.refuse.replace(/^.*?cannot be found: /, "") + ")" } : r; } }
         if (!targets.pageId) { return { refuse: lead + "pageId is missing (0 items read)" }; }
         for (const n of f.need) {
-            if (!targets[n]) { return { refuse: lead + (n === "igId" ? "the test client has no connected Instagram account (igId is missing; 0 media read)" : n + " is missing (0 items read)") }; }
+            if (!targets[n]) { return { refuse: lead + (n === "igId" ? "step \"" + f.step + "\" was not made: the test client has no connected Instagram account (igId is missing; 0 media read; " + (x.igReason || "no reason given by the connection") + "); connect an Instagram Professional account to the Facebook Page and connect it with the client Connect button" : n + " is missing (0 items read)") }; }
         }
         if (x.scopes && Array.isArray(x.scopes.page) && !x.scopes.page.includes(f.perm)) {
             return { refuse: lead + "the read that finds it belongs to " + f.perm + ", which the page token was not granted (" + x.scopes.page.length + " scopes held); no call was made; nothing invented" };
@@ -398,22 +419,24 @@ export async function runPermissions(x) {
         let res = seen[key];
         if (!res) {
             if (x.budget && x.budget.calls < 2) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
-            const r = await doCall(f.perm, "read", "page", tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true });
+            const r = await doCall(f.perm, "read", "page", tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true, deriveFor: key });
             if (x.afterCall) { await x.afterCall("read"); }
             if (r.budget) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
             res = evalRead(f, r);
-            if (res.ok && res.ids.length) { keep(key, res); }
+            if (res.ok && res.ids.length && !f.window) { keep(key, res); }
         }
         const where = "step \"" + f.step + "\" GET " + f.path(targets) + " -> HTTP " + res.status;
         if (!res.ok) { return { refuse: lead + where + ", Meta code " + (res.code === null || res.code === undefined ? "none" : res.code) + ": " + scrub(res.message).slice(0, 200) + " (0 items returned); nothing invented" }; }
         if (!res.items) { return { refuse: lead + where + ", Meta code none, 0 items returned; " + f.zero + "; nothing invented" }; }
         if (!res.ids.length) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but " + (f.list ? "none of the ids is a plain numeric id" : key === "pagePsid" || key === "igsid" ? "no conversation has another person with a plain numeric id" : "the first id is not a plain numeric id") + "; nothing invented" }; }
-        if (f.window && res.lastInboundMs !== undefined) {
-            const age = (led.now ? led.now() : Date.now()) - res.lastInboundMs;
-            if (age > DAY_MS) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but the newest message from that person arrived " + utcText(res.lastInboundMs) + ", more than 24 hours ago, so Meta would refuse a reply; a real person must message again first; nothing invented" }; }
-        } else if (f.window) { x.err("NOTE " + key + ": the conversation read did not say when the last message from that person arrived, so the 24 hour window is UNPROVEN"); }
+        if (f.window) {
+            if (res.lastInboundMs === undefined) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but none of the last 5 messages of the chosen person says when it arrived (no message from that person with a time), so the 24 hour window cannot be proven; a real person must message again first; nothing invented" }; }
+            if (nowMs() - res.lastInboundMs > WINDOW_MS) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but the newest message from that person arrived " + utcText(res.lastInboundMs) + " (" + easternText(res.lastInboundMs) + "), more than 23 hours ago (Meta's window is 24 hours; 1 hour is kept as a safety margin), so a reply would be at risk; a real person must message again first; nothing invented" }; }
+            keep(key, res);
+            targets[key + "LastInboundMs"] = res.lastInboundMs;
+        }
         targets[key] = f.list ? res.ids : res.ids[0];
-        x.err("FOUND " + key + " " + (f.list ? res.ids.join(",") : res.ids[0]) + " (" + res.items + " items from GET " + f.path(targets).replace(/[0-9]+/g, "{id}") + "); used because the request did not give it");
+        x.err("FOUND " + key + " " + (f.window ? maskId(res.ids[0]) : f.list ? res.ids.join(",") : res.ids[0]) + " (" + res.items + " items from GET " + f.path(targets).replace(/[0-9]+/g, "{id}") + "); used because the request did not give it");
         return null;
     };
 
@@ -440,7 +463,17 @@ export async function runPermissions(x) {
             const need = kind === "read" ? q.r - credited(s).r : q.w - credited(s).w;
             if (need <= 0) { continue; }
             if (kind === "write" && !x.writesOn) {
-                stop = "writes not enabled (needs writes on and writesApproved true in the targets); " + need + " writes not made"; break;
+                // no write is made, but the ids the writes will need are found now, so a read only run shows whether they exist
+                let idNote = "";
+                for (const n of p.write.need) {
+                    const key = n.replace(/\[\]!?$/, "");
+                    if (!FIND[key] || have(key)) { continue; }
+                    const d = await deriveId(key);
+                    if (d && d.paused) { paused = d.paused; break; }
+                    if (d && d.refuse) { idNote = "; " + d.refuse; x.err("REFUSED " + p.permission + ": " + d.refuse); break; }
+                }
+                if (paused) { stop = paused; break; }
+                stop = "writes not enabled (needs writes on and writesApproved true in the targets); " + need + " writes not made" + idNote; break;
             }
             const stepsNeeded = kind === "read" ? p.reads.filter((st) => !st.optional || st.need.every((k) => targets[k])) : [p.write];
             let derivedStop = null;
@@ -464,6 +497,9 @@ export async function runPermissions(x) {
                 call: async (spec) => { api.last = spec.step; return doCall(p.permission, kind, tokenKind, token, spec); }
             };
             while ((kind === "read" ? q.r - credited(s).r : q.w - credited(s).w) > 0) {
+                if (kind === "write" && p.write.window && Number.isFinite(targets[p.write.window + "LastInboundMs"]) && nowMs() - targets[p.write.window + "LastInboundMs"] > WINDOW_MS) {
+                    stop = p.permission + " write NOT sent: the last message from that person arrived " + utcText(targets[p.write.window + "LastInboundMs"]) + ", more than 23 hours before now (" + utcText(nowMs()) + "), so the 24 hour window is too close to closing; no call was made; a real person must message again first"; break;
+                }
                 if (x.limit && thisRun >= x.limit) { stop = "paused at the limit of " + x.limit + " counted calls per permission"; break; }
                 if (x.budget) {
                     const perWrite = p.write && p.write.calls ? p.write.calls : 1;

@@ -111,6 +111,17 @@ const compact = (e) => { const o = {}; for (const k of CALLS_KEYS) { if (e[k] !=
 // A request can make CALLS_MAX Graph calls, 2 or 3 of them setup checks; the estimate adds nothing for ids that still have to be found.
 const runsLeft = (led) => Math.ceil(remaining(led).calls / (CALLS_MAX - 6));
 const counts = (led) => ({ done: PLAN.filter((p) => isDone(led, p)).length, of: PLAN.length });
+// The found ids for display: a person's id (pagePsid, igsid) is shown only as its last 4 digits, and the time of the last message as a
+// 12 hour US Eastern time. The full ids stay in the stored ledger, inside the Worker, for the write step.
+function foundView(led) {
+    const o = {};
+    for (const k of Object.keys(led.found || {})) {
+        const v = led.found[k];
+        if (/LastInboundMs$/.test(k)) { o[k.replace(/Ms$/, "Eastern")] = Number.isFinite(v) ? easternText(v) : null; continue; }
+        o[k] = k === "pagePsid" || k === "igsid" ? "..." + String(v).slice(-4) : v;
+    }
+    return o;
+}
 // Granted scope NAMES per token kind, as last read by a run (never a token).
 function scopesView(led) {
     const o = {};
@@ -121,7 +132,7 @@ const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes &
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
-        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: Object.assign({}, led.found), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
+        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: foundView(led), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
 }
 // Scrub every string while walking the object (never the serialized JSON, which a pattern could break).
 function deepScrub(scrub, v) {
@@ -207,6 +218,7 @@ async function runRoute(request, env, deps, now) {
         return failAnswer(deps, action, 409, "find the Page token", "the test client has no connected Facebook Page with a token (Facebook row " + (fb ? "found, state " + String(fb.state).slice(0, 20) + ", token " + (fb.sealed_token ? "present" : "missing") : "not found") + "); connect it with the client Connect button first");
     }
     if (fb.token_kind !== "page") { return failAnswer(deps, action, 409, "find the Page token", "the Facebook connection holds a token of kind \"" + String(fb.token_kind).slice(0, 20) + "\", not a Page token"); }
+    const igReason = !ig ? "no Instagram connection row" : !ig.sealed_token ? "the Instagram connection has no token" : ig.state === "not_connected" ? "the Instagram connection state is not_connected" : !DIGITS.test(String(ig.account_id || "")) ? "the Instagram connection has no numeric account id" : "";
     const igLive = ig && ig.sealed_token && ig.state !== "not_connected" && DIGITS.test(String(ig.account_id || ""));
 
     // the tokens, opened here and nowhere else
@@ -307,7 +319,7 @@ async function runRoute(request, env, deps, now) {
             led.scopes[kind] = got; scopes[kind] = got.names;
         }
         if (!setupStop) {
-            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
+            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, igReason, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
                 rateStop: true, budget,
                 afterCall: async (kind) => {
                     sinceSave++;

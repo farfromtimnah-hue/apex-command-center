@@ -68,10 +68,13 @@ function world(o) {
         if (key === "GET /17900000000000099/comments") { return reply({ data: ids(meta.igComments || ["17900000000000501", "17900000000000502"]) }); }
         if (key === "GET /" + CLIENT_PAGE + "/conversations") {
             const ig = u.searchParams.get("platform") === "instagram";
-            return reply({ data: (ig ? meta.igConvs : meta.convs) || [{ id: "t_1", updated_time: hoursAgo(1), participants: { data: [{ id: ig ? CLIENT_IG : CLIENT_PAGE }, { id: ig ? "5000000000000888" : "5000000000000777" }] }, messages: { data: [{ from: { id: ig ? "5000000000000888" : "5000000000000777" }, created_time: hoursAgo(1) }, { from: { id: ig ? CLIENT_IG : CLIENT_PAGE }, created_time: hoursAgo(0.5) }] } }] });
+            const fullList = (ig ? meta.igConvs : meta.convs) || [{ id: "t_1", updated_time: hoursAgo(1), participants: { data: [{ id: ig ? CLIENT_IG : CLIENT_PAGE }, { id: ig ? "5000000000000888" : "5000000000000777" }] }, messages: { data: [{ from: { id: ig ? "5000000000000888" : "5000000000000777" }, created_time: hoursAgo(1) }, { from: { id: ig ? CLIENT_IG : CLIENT_PAGE }, created_time: hoursAgo(0.5) }] } }] ;
+            const asked = u.searchParams.get("fields") || "";
+            const answer = reply({ data: /participants/.test(asked) ? fullList : fullList.map((c) => ({ id: c.id, updated_time: c.updated_time })) });
+            return answer;
         }
         if (key === "GET /" + CLIENT_IG + "/media") { return reply({ data: (meta.media || ["17900000000000099", "17900000000000098"]).map((id) => ({ id })) }); }
-        if (method === "POST") { return reply({ id: "new1", success: true }); }
+        if (method === "POST") { if (meta.bumpOnPost) { meta.clock = (meta.clock || T0) + meta.bumpOnPost; meta.bumpOnPost = null; } return reply({ id: "new1", success: true }); }
         return reply(list(3));
     };
     const p = clientPlatform(env);
@@ -355,7 +358,7 @@ const IG_MEDIA_GET = "GET /" + CLIENT_IG + "/media";
     const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
     const prob = (r.json.problems || []).join(" | ");
     t("a failed media read: refused with the step, HTTP 400, Meta code 10 and 0 items returned", [r.status, r.json.ok, /step "ig\/media \(find igMediaId\)" GET \/\d+\/media -> HTTP 400, Meta code 10: Fake failure.*\(0 items returned\)/.test(prob)], [200, false, true]);
-    t("a failed media read: no comments read, no write, the failure is recorded on instagram_basic with its code, no token shown", [w.meta.calls.some((c) => /\/comments$/.test(c.path)), w.meta.calls.filter((c) => c.method === "POST").length, w.ledgerObj().failures.filter((f) => f.permission === "instagram_basic").map((f) => [f.httpStatus, f.errorCode]), secretFree(r.text + JSON.stringify(w.ledgerObj()))], [false, 0, [[400, 10]], true]);
+    t("a failed media read: no comments read, no write, the failure is recorded with its code as a find-an-id failure (_derive), NOT against instagram_basic's failure cap, no token shown", [w.meta.calls.some((c) => /\/comments$/.test(c.path)), w.meta.calls.filter((c) => c.method === "POST").length, w.ledgerObj().failures.filter((f) => f.permission === "_derive").map((f) => [f.httpStatus, f.errorCode]), w.ledgerObj().stats.instagram_basic ? w.ledgerObj().stats.instagram_basic.failed : 0, secretFree(r.text + JSON.stringify(w.ledgerObj()))], [false, 0, [[400, 10]], 0, true]);
 }
 {   // Meta answers with an id that is not numeric: refused, never used
     const w = world(); w.meta.media = ["abc_def"];
@@ -432,7 +435,7 @@ const getsTo = (w, re) => w.meta.calls.filter((c) => c.method === "GET" && re.te
     t("0 conversations: refused with step, HTTP 200, 0 items and \"a real person must send the Page a message\"; nothing sent", [/pagePsid was not given and cannot be found: step "page\/conversations \(find pagePsid\)" GET \/\d+\/conversations -> HTTP 200, Meta code none, 0 items returned; the Page has 0 conversations; a real person must send the Page a message first/.test(problemsOf(rz[rz.length - 1])), posted(z).length], [true, 0]);
     const o = world(); o.meta.convs = [{ id: "t_9", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" }, created_time: new Date(T0 - 50 * 3600000).toISOString() }] } }];
     const ro = await runUntilDone(o, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
-    t("the last message from that person is 50 hours old: refused, says the 24 hour window is closed and when the message arrived; nothing sent", [/pagePsid was not given and cannot be found: .*more than 24 hours ago, so Meta would refuse a reply; a real person must message again first/.test(problemsOf(ro[ro.length - 1])), posted(o).length], [true, 0]);
+    t("the last message from that person is 50 hours old: refused, says when the message arrived and that the window is too close to closing; nothing sent", [/pagePsid was not given and cannot be found: .*more than 23 hours ago \(Meta's window is 24 hours; 1 hour is kept as a safety margin\).*a real person must message again first/.test(problemsOf(ro[ro.length - 1])), posted(o).length], [true, 0]);
 }
 {   // igsid
     const w = world();
@@ -545,6 +548,70 @@ const counted = (w) => w.ledgerObj().events.filter((e) => e.type === "call" && e
     const rn = await n.run({ targets: TARGETS, pace_ms: 0 });
     t("no app secret in the Worker: 409 \"granted scopes\", says which settings are missing, no debug_token call, nothing counted", [rn.status, rn.json.step, /META_APP_ID or SOCIAL_CLIENT_META_APP_ID/.test(rn.json.error), n.meta.calls.some((c) => c.path === "/debug_token"), counted(n)], [409, "granted scopes", true, false, 0]);
 }
+// ============ 4f. review fixes: stored ids are reused, the 24 hour rule is strict, read only runs find every id, other people's ids are masked ================
+const convAt = (hours, extra) => [Object.assign({ id: "t_7", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" }, created_time: new Date(T0 - hours * 3600000).toISOString() }] } }, extra || {})];
+{   // a stored id is used first; a newer post or media (the runner's own) never replaces it
+    const w = world();
+    await w.run({ targets: without("testPostId"), only: ["pages_read_user_content"], limit: 2 });
+    w.meta.posts = [{ id: CLIENT_PAGE + "_999", created_time: new Date(T0 - 1000).toISOString() }, { id: CLIENT_PAGE + "_301", created_time: new Date(T0 - 5 * 3600000).toISOString() }];
+    const before = getsTo(w, /published_posts$/).length;
+    const r2 = await w.run({ targets: without("testPostId"), only: ["pages_read_user_content"], limit: 2 });
+    t("run 2 reuses run 1's testPostId from the ledger: no published_posts read, comments read on the first post, not on the newer one", [getsTo(w, /published_posts$/).length - before, getsTo(w, /_301\/comments$/).length > 1, getsTo(w, /_999\/comments$/).length, w.ledgerObj().found.testPostId], [0, true, 0, CLIENT_PAGE + "_301"]);
+    const m = world();
+    await m.run({ targets: without("igMediaId"), only: ["instagram_manage_comments"], limit: 2 });
+    m.meta.media = ["17900000000000777", "17900000000000099"];
+    await m.run({ targets: without("igMediaId"), only: ["instagram_manage_comments"], limit: 2 });
+    await m.run({ targets: without("igMediaId"), only: ["instagram_basic"], limit: 3 });
+    t("a later run and the ordinary instagram_basic media read never replace the stored igMediaId with the newer (own) media", [m.ledgerObj().found.igMediaId, getsTo(m, /17900000000000777\/comments$/).length], ["17900000000000099", 0]);
+}
+{   // no time for the person's last message: refused, never used
+    const w = world(); w.meta.convs = [{ id: "t_8", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: CLIENT_PAGE }, created_time: new Date(T0 - 3600000).toISOString() }] } }];
+    const all = await runUntilDone(w, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    t("no message from that person with a time: refused (step, HTTP 200, 1 item, why), nothing sent, the id is not stored", [/pagePsid was not given and cannot be found: step "page\/conversations \(find pagePsid\)".*HTTP 200, Meta code none, 1 items returned, but none of the last 5 messages of the chosen person says when it arrived.*cannot be proven/.test(problemsOf(all[all.length - 1])), posted(w).length, w.ledgerObj().found.pagePsid], [true, 0, undefined]);
+    const v = world(); v.meta.convs = [{ id: "t_8", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" } }] } }];
+    const rv = await runUntilDone(v, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    t("a message without a created_time is the same refusal", [/cannot be proven/.test(problemsOf(rv[rv.length - 1])), posted(v).length], [true, 0]);
+}
+{   // the 23 hour boundary
+    for (const [label, ms, want] of [["exactly 23 hours", 23 * 3600000, 5], ["23 hours and 1 second", 23 * 3600000 + 1000, 0], ["22 hours 59 minutes", 22 * 3600000 + 59 * 60000, 5], ["24 hours", 24 * 3600000, 0]]) {
+        const w = world(); w.meta.convs = [{ id: "t_9", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" }, created_time: new Date(T0 - ms).toISOString() }] } }];
+        const all = await runUntilDone(w, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+        t("last message " + label + " old: " + (want ? "used, 5 messages sent" : "refused, nothing sent"), [posted(w).filter((c) => /\/messages$/.test(c.path)).length, want ? true : /more than 23 hours ago/.test(problemsOf(all[all.length - 1]))], [want, true]);
+    }
+}
+{   // the age is checked again at the send: the clock moves 1 hour between finding the id and sending
+    const w = world(); w.meta.convs = [{ id: "t_9", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" }, created_time: new Date(T0 - 22.5 * 3600000).toISOString() }] } }];
+    w.meta.bumpOnPost = 3600000;   // the clock moves 1 hour while the first message is being sent
+    const all = await runUntilDone(w, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    t("the age is checked again at every send: after the first message the clock passes 23 hours, the other 4 are not sent (no call made)", [posted(w).length, all.some((r) => /write NOT sent: the last message from that person arrived .* more than 23 hours before now/.test(problemsOf(r)))], [1, true]);
+}
+{   // read only runs find the ids the writes will need
+    const w = world();
+    const r = await w.run({ targets: without("testPostId", "pageCommentIds"), only: ["pages_manage_engagement"] });
+    t("read only run: pageCommentIds (and testPostId) are found and kept without any write; the problem still says writes are not enabled", [w.ledgerObj().found.pageCommentIds, posted(w).length, /writes not enabled/.test(problemsOf(r))], [[CLIENT_PAGE + "_401", CLIENT_PAGE + "_402"], 0, true]);
+    const p = world();
+    const rp = await runUntilDone(p, { targets: without("pagePsid", "igsid"), only: ["pages_messaging", "instagram_manage_messages"] }, 12);
+    t("read only run: pagePsid and igsid are found (ids and message times kept), nothing sent", [p.ledgerObj().found.pagePsid, p.ledgerObj().found.igsid, Number.isFinite(p.ledgerObj().found.pagePsidLastInboundMs), posted(p).length], ["5000000000000777", "5000000000000888", true, 0]);
+    const z = world(); z.meta.convs = [];
+    const rz = await runUntilDone(z, { targets: without("pagePsid"), only: ["pages_messaging"] }, 8);
+    t("read only run with 0 conversations says so with the step, counts and the real event, besides \"writes not enabled\"", [/writes not enabled.*pagePsid was not given and cannot be found: step "page\/conversations \(find pagePsid\)".*0 items returned; the Page has 0 conversations/.test(problemsOf(rz[rz.length - 1]))], [true]);
+}
+{   // no Instagram: step, reason, fixing event
+    const w = world({ noIg: true });
+    const r = await w.run({ targets: without("igMediaId"), only: ["instagram_manage_comments"] });
+    t("no Instagram account: the refusal carries the step, the reason from the connection and what fixes it", [/igMediaId was not given and cannot be found: step "ig\/media \(find igMediaId\)" was not made: the test client has no connected Instagram account \(igId is missing; 0 media read; no Instagram connection row\); connect an Instagram Professional account to the Facebook Page and connect it with the client Connect button/.test(problemsOf(r))], [true]);
+}
+{   // other people's ids are masked everywhere outside the stored ledger; times are 12 hour Eastern
+    const w = world();
+    const n0 = logged.length;
+    const all = await runUntilDone(w, { targets: without("pagePsid", "igsid"), only: ["pages_messaging", "instagram_manage_messages"], writes: true }, 16);
+    const led = await w.send("ledger", STAFF); const txt = await w.send("ledger", STAFF, undefined, { query: "format=text" });
+    const shown = all.map((r) => r.text).join("\n") + led.text + txt.text + logged.slice(n0).join("\n");
+    t("a person's id (pagePsid, igsid) is shown only as its last 4 digits: not in any run answer, the ledger route (JSON or text) or a log line", [shown.includes("5000000000000777"), shown.includes("5000000000000888"), led.json.found_ids.pagePsid, led.json.found_ids.igsid], [false, false, "...0777", "...0888"]);
+    t("the last message time is shown as a 12 hour US Eastern time, never as raw milliseconds", [/^\d{1,2}\/\d{1,2}\/\d{4} \d{1,2}:\d\d:\d\d (AM|PM) E[SD]T$/.test(led.json.found_ids.pagePsidLastInboundEastern), "pagePsidLastInboundMs" in led.json.found_ids], [true, false]);
+    t("the full ids stay in the stored ledger inside the Worker (the write step needs them) and the writes used them", [w.ledgerObj().found.pagePsid, posted(w).some((c) => JSON.parse(c.body).recipient && JSON.parse(c.body).recipient.id === "5000000000000777")], ["5000000000000777", true]);
+}
+
 // ============ 5. static checks ============================================================================================================================
 {
     const src = readFileSync(new URL("../worker/social-meta-calls-routes.mjs", import.meta.url), "utf8");

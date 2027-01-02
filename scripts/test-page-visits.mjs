@@ -24,6 +24,8 @@ const prows = (env) => env.raw.prepare("SELECT * FROM site_page_visit_daily ORDE
 t("migration only adds", /\b(DROP|ALTER|DELETE|UPDATE|REPLACE)\b/i.test(m2.replace(/--.*$/gm, "")), false);
 {
   const env = makeEnv();
+  // The migration stamps the start day from the real clock (date('now')). Pin it, as test-site-visits.mjs does, so the test does not depend on the day it runs.
+  env.raw.exec("UPDATE site_visit_start SET day = '2026-12-28'");
   for (const [channel, step, language] of [["ig", "link", "en"], ["ig", "link", "en"], ["igbr", "link", "pt"], ["website", "affiliate", "en"], ["fb", "pay_page", "en"], ["website", "join_page", "pt"]]) {
     await visitCount(req({ channel, step, language }), env, NOW);
   }

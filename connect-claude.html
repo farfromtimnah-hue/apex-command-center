@@ -83,6 +83,14 @@ Claude cannot send anything to your customers, charge anyone, sign anything or d
 <li>In Apex, open Settings and find the Claude card. Choose what Claude can do in each area.</li>
 </ol>
 
+<h2>Connect from Claude Code</h2>
+<p>Claude Code, the coding tool made by Anthropic, can connect too. In a terminal on your own computer, run this once:</p>
+<p><code>claude mcp add --transport http apex https://mcp.resonateai.online/mcp</code></p>
+<p>Claude Code keeps it for the current project unless you choose another scope. Then open Claude Code, type <code>/mcp</code>, choose apex and follow the sign in in your browser. The Apex page names Claude Code and shows the exact address on your computer that the sign in will return to, with a warning. Press Allow only if you started this just now. Apex accepts only a return address on your own computer (localhost or 127.0.0.1, a port from 1024 to 65535, and the path /callback). Claude and Claude Code each get their own connection, their own switches and their own Disconnect.</p>
+
+<h2>Limits</h2>
+<p>Each person can start up to 5 connection requests a day, and a business up to 20 a day. After that Apex answers "Too busy right now" until the next day. When a new app connects, Apex sends the owner a notice on the Apex app that names the person and the app, so an unexpected connection is noticed. The notice is not sent when an app that is already connected signs in again.</p>
+
 <h2>What you choose in Settings</h2>
 <p>Claude sees nothing until you turn areas on. Every area starts at No access. The Claude card has a row for each area:</p>
 <ul>
@@ -140,9 +148,9 @@ Claude cannot send anything to your customers, charge anyone, sign anything or d
 <h2>Disconnect and revoke</h2>
 <ol>
 <li>In Apex, open Settings and find the Claude card.</li>
-<li>Press Disconnect, then press Again to confirm ("Press again to disconnect").</li>
+<li>Press Disconnect, then press again to confirm ("Press again to disconnect").</li>
 </ol>
-<p>Claude stops on its next request, and the sign in it held stops working. If you are the owner, Disconnect ends every Claude connection of your business. If you are anyone else, it ends your own. The owner can also end one person's connection from "Other people's connections" on the card.</p>
+<p>Claude stops on its next request, and the sign in it held stops working. Each app you connected, Claude or Claude Code, has its own block with its own Disconnect. If you connected both, Disconnect all ends both of yours and nobody else's. The owner can end one person's connection from "Other people's connections" on the card. The owner also sees Disconnect everyone, which ends every Claude connection of the business, the owner's own and everyone else's, in two presses.</p>
 <p>A connection also ends by itself when the person who connected it is removed, their login is switched off, their role changes, their permission to connect Claude is switched off, or your Apex access is switched off.</p>
 
 <h2>Your data</h2>
@@ -160,10 +168,18 @@ Claude cannot send anything to your customers, charge anyone, sign anything or d
 <li>"This request has expired. Start again from Claude."</li>
 <li>"Your access does not let you connect Claude. The owner can change that in Apex."</li>
 <li>"Connecting Claude is not available yet for salespeople."</li>
-<li>"This app cannot connect to Apex." Only Claude at claude.ai can connect.</li>
+<li>"This app cannot connect to Apex." Only Claude at claude.ai and Claude Code can connect.</li>
 <li>"This request was not started in this browser. Start again from Claude."</li>
-<li>"Too busy right now. Try again in a few minutes." Apex limits how many requests a business can make each day and each minute.</li>
+<li>"Too busy right now. Try again in a few minutes." Apex limits how many requests a business can make each day and each minute, and how many connection requests each person can start each day.</li>
 <li>Claude says an area is switched off: open Settings in Apex and change that area on the Claude card.</li>
+</ul>
+<p>When Claude asks Apex for something and Apex cannot do it, Apex answers with a short message that says what to do:</p>
+<ul>
+<li>"This area is set to No access for Claude": turn the area on in Settings, on the Claude card. A person's own Apex access can also limit it.</li>
+<li>"Claude may only look in this area": set the area to Look and draft to let Claude add or change things.</li>
+<li>"No record with that id was found in this business": ask Claude to list the records again to get a current id.</li>
+<li>"These values were not accepted" followed by the names of the fields: ask again with those fields corrected. Asking for the calendar works for at most 62 days at a time, with the first date before the last.</li>
+<li>"Apex could not answer right now. Wait and try again."</li>
 </ul>
 
 <div class="foot">
@@ -198,6 +214,14 @@ O Claude não pode enviar nada aos seus clientes, cobrar ninguém, assinar nada 
 <li>Confira o nome da empresa e o nome com o qual você entrou. Toque em Permitir só se você acabou de iniciar isto no Claude. Toque em Recusar se não foi você.</li>
 <li>No Apex, abra os Ajustes e encontre o cartão do Claude. Escolha o que o Claude pode fazer em cada área.</li>
 </ol>
+
+<h2>Conectar pelo Claude Code</h2>
+<p>O Claude Code, a ferramenta de programação da Anthropic, também pode se conectar. Em um terminal no seu próprio computador, rode isto uma vez:</p>
+<p><code>claude mcp add --transport http apex https://mcp.resonateai.online/mcp</code></p>
+<p>O Claude Code guarda isso para o projeto atual, a menos que você escolha outro escopo. Depois abra o Claude Code, digite <code>/mcp</code>, escolha apex e siga a entrada no navegador. A página do Apex mostra o nome Claude Code e o endereço exato do seu computador para onde a entrada vai voltar, com um aviso. Toque em Permitir só se você acabou de iniciar isto. O Apex aceita apenas um endereço de retorno no seu próprio computador (localhost ou 127.0.0.1, uma porta de 1024 a 65535 e o caminho /callback). O Claude e o Claude Code têm, cada um, a sua conexão, os seus controles e o seu botão Desconectar.</p>
+
+<h2>Limites</h2>
+<p>Cada pessoa pode iniciar até 5 pedidos de conexão por dia, e uma empresa até 20 por dia. Depois disso o Apex responde "Muito movimento agora" até o dia seguinte. Quando um novo aplicativo se conecta, o Apex envia ao dono ou à dona um aviso no aplicativo Apex com o nome da pessoa e do aplicativo, para que uma conexão inesperada seja notada. O aviso não é enviado quando um aplicativo que já está conectado entra de novo.</p>
 
 <h2>O que você escolhe nos Ajustes</h2>
 <p>O Claude não vê nada até você liberar as áreas. Todas as áreas começam em Sem acesso. O cartão do Claude tem uma linha para cada área:</p>
@@ -258,7 +282,7 @@ O Claude não pode enviar nada aos seus clientes, cobrar ninguém, assinar nada 
 <li>No Apex, abra os Ajustes e encontre o cartão do Claude.</li>
 <li>Toque em Desconectar e depois em "Toque de novo para desconectar".</li>
 </ol>
-<p>O Claude para no próximo pedido, e o acesso que ele tinha deixa de funcionar. Se você é o dono ou a dona, Desconectar encerra todas as conexões do Claude da sua empresa. Se você é outra pessoa, encerra só a sua. O dono ou a dona também pode encerrar a conexão de uma pessoa em "Conexões de outras pessoas", no cartão.</p>
+<p>O Claude para no próximo pedido, e o acesso que ele tinha deixa de funcionar. Cada aplicativo que você conectou, Claude ou Claude Code, tem o seu próprio bloco com o seu próprio Desconectar. Se você conectou os dois, Desconectar tudo encerra os dois e mais nada de ninguém. O dono ou a dona pode encerrar a conexão de uma pessoa em "Conexões de outras pessoas", no cartão. O dono ou a dona também vê Desconectar todos, que encerra todas as conexões do Claude da empresa, as suas e as de todas as outras pessoas, em dois toques.</p>
 <p>Uma conexão também termina sozinha quando a pessoa que a fez é removida, o login dela é desligado, o papel dela muda, a permissão dela para conectar o Claude é desligada, ou o acesso da sua empresa ao Apex é desligado.</p>
 
 <h2>Seus dados</h2>
@@ -276,10 +300,18 @@ O Claude não pode enviar nada aos seus clientes, cobrar ninguém, assinar nada 
 <li>"Este pedido expirou. Comece novamente pelo Claude."</li>
 <li>"Seu acesso não permite conectar o Claude. Quem é dono ou dona pode mudar isso na Apex."</li>
 <li>"Conectar o Claude ainda não está disponível para vendedores."</li>
-<li>"Este aplicativo não pode se conectar à Apex." Só o Claude, em claude.ai, pode se conectar.</li>
+<li>"Este aplicativo não pode se conectar à Apex." Só o Claude, em claude.ai, e o Claude Code podem se conectar.</li>
 <li>"Este pedido não foi iniciado neste navegador. Comece novamente pelo Claude."</li>
-<li>"Muito movimento agora. Tente de novo em alguns minutos." O Apex limita quantos pedidos uma empresa pode fazer por dia e por minuto.</li>
+<li>"Muito movimento agora. Tente de novo em alguns minutos." O Apex limita quantos pedidos uma empresa pode fazer por dia e por minuto, e quantos pedidos de conexão cada pessoa pode iniciar por dia.</li>
 <li>O Claude diz que uma área está desligada: abra os Ajustes no Apex e mude essa área no cartão do Claude.</li>
+</ul>
+<p>Quando o Claude pede algo ao Apex e o Apex não consegue fazer, o Apex responde com uma mensagem curta que diz o que fazer. As mensagens estão em inglês:</p>
+<ul>
+<li>"This area is set to No access for Claude" (esta área está em Sem acesso para o Claude): libere a área nos Ajustes, no cartão do Claude. O acesso da própria pessoa no Apex também pode limitar.</li>
+<li>"Claude may only look in this area" (o Claude só pode consultar esta área): mude a área para Ver e criar rascunhos para o Claude adicionar ou alterar coisas.</li>
+<li>"No record with that id was found in this business" (nenhum registro com esse código nesta empresa): peça ao Claude para listar os registros de novo e obter um código atual.</li>
+<li>"These values were not accepted" (estes valores não foram aceitos), seguido dos nomes dos campos: peça de novo com esses campos corrigidos. A agenda é consultada por no máximo 62 dias de cada vez, com a primeira data antes da última.</li>
+<li>"Apex could not answer right now. Wait and try again." (o Apex não conseguiu responder agora; espere e tente de novo).</li>
 </ul>
 
 <div class="foot">

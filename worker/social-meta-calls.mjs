@@ -31,6 +31,51 @@ export const WRITES_REQUIRED = 5;
 export const MAX_FAILURES_PER_PERMISSION = 5;
 export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014]);
 export const ID = /^[0-9]+(_[0-9]+)?$/;
+// Ids the runner finds by itself from its own reads and keeps in the ledger as plain, non secret ids (never a token).
+export const FOUND_KEYS = ["testPostId", "igMediaId", "pageCommentIds", "igCommentIds", "pagePsid", "igsid"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// How each missing id is found. need: targets the read itself needs. deps: ids found first. perm: the permission the read is recorded
+// under (a counted read like any other). list: a list of ids (else one id, the FIRST item). zero: what real event creates the id.
+const numericIds = (data, list) => {
+    const arr = Array.isArray(data) ? data : [];
+    const ok = (o) => o && typeof o.id === "string" && ID.test(o.id);
+    return list ? arr.filter(ok).map((o) => o.id).slice(0, 5) : (arr.length && ok(arr[0]) ? [arr[0].id] : []);
+};
+const sortNewest = (arr) => (arr.every((o) => o && o.created_time && Number.isFinite(Date.parse(o.created_time))) ? arr.slice().sort((a, b) => Date.parse(b.created_time) - Date.parse(a.created_time)) : arr);
+// Conversations: the other person's id (never our own Page or Instagram id) and the time of the newest message that person sent.
+function pickConversation(data, t) {
+    const own = new Set([t.pageId, t.igId].filter(Boolean));
+    let best = null;
+    for (const c of Array.isArray(data) ? data : []) {
+        const people = ((c && c.participants && c.participants.data) || []).map((q) => q && q.id).filter((id) => typeof id === "string" && ID.test(id) && !own.has(id));
+        if (!people.length) { continue; }
+        const inbound = (((c.messages && c.messages.data) || []).filter((m) => m && m.from && !own.has(String(m.from.id))).map((m) => Date.parse(m.created_time)).filter(Number.isFinite));
+        const last = inbound.length ? Math.max(...inbound) : null;
+        if (!best || (last !== null && (best.last === null || last > best.last))) { best = { id: people[0], last }; }
+    }
+    return best ? { ids: [best.id], extra: best.last === null ? {} : { lastInboundMs: best.last } } : { ids: [] };
+}
+export const FIND = {
+    testPostId: { perm: "pages_read_engagement", need: ["pageId"], deps: [], step: "page/published_posts (find testPostId)", list: false, path: (t) => "/" + t.pageId + "/published_posts",
+        params: () => ({ fields: "id,created_time", limit: 5 }), pick: (d) => ({ ids: numericIds(sortNewest(d), false) }),
+        zero: "the Page has 0 published posts; a real post must be published on the Page first (this runner never posts to create one)" },
+    igMediaId: { perm: "instagram_basic", need: ["igId"], deps: [], step: "ig/media (find igMediaId)", list: false, path: (t) => "/" + t.igId + "/media",
+        params: () => ({ fields: "id,timestamp", limit: 5 }), pick: (d) => ({ ids: numericIds(d, false) }),
+        zero: "the test Instagram account has no media; a real post must be published on it first (this runner never posts to create one)" },
+    pageCommentIds: { perm: "pages_read_user_content", need: ["testPostId"], deps: ["testPostId"], step: "post/comments (find pageCommentIds)", list: true, path: (t) => "/" + t.testPostId + "/comments",
+        params: () => ({ fields: "id,message,from", limit: 5 }), pick: (d) => ({ ids: numericIds(d, true) }),
+        zero: "the Page post has 0 comments; a real person must comment on it first (this runner never comments to create one)" },
+    igCommentIds: { perm: "instagram_manage_comments", need: ["igMediaId"], deps: ["igMediaId"], step: "ig media/comments (find igCommentIds)", list: true, path: (t) => "/" + t.igMediaId + "/comments",
+        params: () => ({ fields: "id,text", limit: 5 }), pick: (d) => ({ ids: numericIds(d, true) }),
+        zero: "the Instagram media has 0 comments; a real person must comment on it first (this runner never comments to create one)" },
+    pagePsid: { perm: "pages_messaging", need: ["pageId"], deps: [], step: "page/conversations (find pagePsid)", list: false, path: (t) => "/" + t.pageId + "/conversations",
+        params: () => ({ fields: "id,updated_time,participants,messages.limit(5){from,created_time}", limit: 5 }), pick: (d, t) => pickConversation(d, t), window: true,
+        zero: "the Page has 0 conversations; a real person must send the Page a message first (this runner never messages to create one)" },
+    igsid: { perm: "instagram_manage_messages", need: ["pageId"], deps: [], step: "page/conversations instagram (find igsid)", list: false, path: (t) => "/" + t.pageId + "/conversations",
+        params: () => ({ platform: "instagram", fields: "id,updated_time,participants,messages.limit(5){from,created_time}", limit: 5 }), pick: (d, t) => pickConversation(d, t), window: true,
+        zero: "the Instagram account has 0 conversations; a real person must send it a direct message first (this runner never messages to create one)" }
+};
 
 // ---- the plan: endpoints per permission (UNPROVEN which calls Meta counts) ------------------------------------------
 // need: "key" scalar target, "key[]" non empty list, "key[]!" list with one entry per write still to make.
@@ -136,7 +181,7 @@ export function makeScrub(secrets) {
 
 // ---- the counts: rebuilt from events (script) or loaded from the stored ledger (Worker) ---------------------------------
 export class Stats {
-    constructor() { this.stats = new Map(); }
+    constructor() { this.stats = new Map(); this.found = {}; }
     stat(perm) {
         if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
         return this.stats.get(perm);
@@ -151,6 +196,13 @@ export class Stats {
             if (ev.ok) { if (ev.counted && ev.kind === "read") { s.rOk++; } if (ev.counted && ev.kind === "write") { s.wOk++; } if (ev.empty) { s.empty++; } }
             else { s.failed++; s.lastFail = ev; }
         } else if (ev.type === "blocked" && ev.permission) { this.stat(ev.permission).blocked = ev.reason; }
+        else if (ev.type === "found" && FOUND_KEYS.includes(ev.key)) {
+            const ids = Array.isArray(ev.value) ? ev.value : [ev.value];
+            if (ids.length && ids.every((v) => typeof v === "string" && ID.test(v))) {
+                this.found[ev.key] = ev.value;
+                if (Number.isFinite(ev.lastInboundMs)) { this.found[ev.key + "LastInboundMs"] = ev.lastInboundMs; }
+            }
+        }
     }
     dump() { const o = {}; for (const [k, v] of this.stats) { o[k] = v; } return o; }
     load(o) { this.stats = new Map(); for (const k of Object.keys(o || {})) { this.stats.set(k, Object.assign(this.stat(k), o[k])); } }
@@ -259,9 +311,90 @@ export function validateTargets(t) {
 //       afterCall(kind) (Worker: save the ledger every few calls and after each write) }
 // Returns { problems, paused }. paused is a sentence when the request budget stopped the run early (run it again), else null.
 export async function runPermissions(x) {
-    const { led, targets, tokens, scrub, ctx } = x;
+    const { led, tokens, scrub, ctx } = x;
+    const targets = Object.assign({}, x.targets);   // a copy: an id found during the run fills a gap here and never changes the request
     const problems = [];
     let paused = null;
+    // Ids this run has read from Meta (per id kind), so a read already made in this run is never made twice.
+    const seen = {};
+    const evalRead = (f, r) => {
+        const data = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
+        const picked = r.ok ? f.pick(data, targets) : { ids: [] };
+        return { ok: r.ok, status: r.status, code: r.ok ? null : r.code, message: r.ok ? null : r.message, items: data.length, ids: picked.ids || [], lastInboundMs: picked.extra && picked.extra.lastInboundMs };
+    };
+    const keep = (key, res) => {
+        const f = FIND[key];
+        const value = f.list ? res.ids : res.ids[0];
+        if (JSON.stringify(led.found[key]) !== JSON.stringify(value) || (res.lastInboundMs !== undefined && led.found[key + "LastInboundMs"] !== res.lastInboundMs)) {
+            led.add({ type: "found", key, value, lastInboundMs: res.lastInboundMs, source: "GET " + f.path(targets).replace(/[0-9]+/g, "{id}") });
+        }
+    };
+
+    // One counted or uncounted Graph call, written to the ledger. The permission is named by the caller, so a read made to find an id
+    // is recorded under the permission that read belongs to, even while another permission is the one being worked on.
+    const doCall = async (permission, kind, tokenKind, token, { step, method, path: pth, params, counted }) => {
+        if (x.budget) {
+            if (x.budget.calls <= 0) { return { ok: false, budget: true, status: 0, code: null, message: "the call budget of this request is used" }; }
+            x.budget.calls--;
+        }
+        const r = await graph(ctx, token, method, pth, params);
+        let items = null, empty = false;
+        if (r.ok && Array.isArray(r.data.data)) { items = r.data.data.length; empty = items === 0 && method === "GET"; }
+        const query = method === "GET" && Object.keys(params).length ? "?" + new URLSearchParams(params).toString() : "";
+        led.add({ type: "call", permission, kind, counted: !!counted, step, method, endpoint: pth + query, paramKeys: method === "GET" ? undefined : Object.keys(params), tokenKind, app: LEAD_SYNC_APP_ID,
+            ok: r.ok, httpStatus: r.status, items, empty, errorCode: r.ok ? null : r.code, errorSubcode: r.ok ? null : r.subcode || null, errorType: r.ok ? null : r.type || null, fbtrace: r.ok ? null : r.trace || null, errorMessage: r.ok ? null : r.message });
+        if (!r.ok) { const st = led.stat(permission); x.err("FAIL " + permission + " [" + step + "] " + method + " " + pth + " -> HTTP " + r.status + " code " + r.code + ": " + scrub(r.message) + " | made " + st.made + ", failed " + st.failed); }
+        else if (empty) { x.err("EMPTY " + permission + " [" + step + "] " + method + " " + pth + " answered 0 items (call accepted by Meta, but check the account has content)"); }
+        // A Page token read of one of the id lists: remember it (so it is not read twice) and keep its ids in the ledger.
+        if (method === "GET" && tokenKind === "page") {
+            for (const key of Object.keys(FIND)) {
+                const f = FIND[key];
+                if (!f.need.every((n) => targets[n]) || pth !== f.path(targets)) { continue; }
+                if (key === "igsid" && params.platform !== "instagram") { continue; }
+                if (key === "pagePsid" && params.platform === "instagram") { continue; }
+                const res = evalRead(f, r);
+                if (!res.ok || res.items === 0 || res.ids.length) { seen[key] = res; if (res.ok && res.ids.length) { keep(key, res); } }
+            }
+        }
+        await x.pause();
+        return r;
+    };
+
+    // An id the request did not give. The request's own id always wins. Otherwise the id comes from a read of Meta made with the Page
+    // token: one already made in this run, or one made now (a counted read like any other). Returns null when the id is now in targets,
+    // { paused } when the request's call budget cannot pay for the read, { refuse } with the step, HTTP status, Meta code and item count.
+    const have = (key) => (FIND[key].list ? Array.isArray(targets[key]) && targets[key].length > 0 : !!targets[key]);
+    const deriveId = async (key) => {
+        if (have(key)) { return null; }
+        const f = FIND[key];
+        const lead = key + " was not given and cannot be found: ";
+        for (const d of f.deps) { const r = await deriveId(d); if (r) { return r.refuse ? { refuse: lead + "it needs " + d + ", which cannot be found (" + r.refuse.replace(/^.*?cannot be found: /, "") + ")" } : r; } }
+        if (!targets.pageId) { return { refuse: lead + "pageId is missing (0 items read)" }; }
+        for (const n of f.need) {
+            if (!targets[n]) { return { refuse: lead + (n === "igId" ? "the test client has no connected Instagram account (igId is missing; 0 media read)" : n + " is missing (0 items read)") }; }
+        }
+        let res = seen[key];
+        if (!res) {
+            if (x.budget && x.budget.calls < 2) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
+            const r = await doCall(f.perm, "read", "page", tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true });
+            if (x.afterCall) { await x.afterCall("read"); }
+            if (r.budget) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
+            res = evalRead(f, r);
+            if (res.ok && res.ids.length) { keep(key, res); }
+        }
+        const where = "step \"" + f.step + "\" GET " + f.path(targets) + " -> HTTP " + res.status;
+        if (!res.ok) { return { refuse: lead + where + ", Meta code " + (res.code === null || res.code === undefined ? "none" : res.code) + ": " + scrub(res.message).slice(0, 200) + " (0 items returned); nothing invented" }; }
+        if (!res.items) { return { refuse: lead + where + ", Meta code none, 0 items returned; " + f.zero + "; nothing invented" }; }
+        if (!res.ids.length) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but " + (f.list ? "none of the ids is a plain numeric id" : key === "pagePsid" || key === "igsid" ? "no conversation has another person with a plain numeric id" : "the first id is not a plain numeric id") + "; nothing invented" }; }
+        if (f.window && res.lastInboundMs !== undefined) {
+            const age = (led.now ? led.now() : Date.now()) - res.lastInboundMs;
+            if (age > DAY_MS) { return { refuse: lead + where + ", Meta code none, " + res.items + " items returned, but the newest message from that person arrived " + utcText(res.lastInboundMs) + ", more than 24 hours ago, so Meta would refuse a reply; a real person must message again first; nothing invented" }; }
+        } else if (f.window) { x.err("NOTE " + key + ": the conversation read did not say when the last message from that person arrived, so the 24 hour window is UNPROVEN"); }
+        targets[key] = f.list ? res.ids : res.ids[0];
+        x.err("FOUND " + key + " " + (f.list ? res.ids.join(",") : res.ids[0]) + " (" + res.items + " items from GET " + f.path(targets).replace(/[0-9]+/g, "{id}") + "); used because the request did not give it");
+        return null;
+    };
+
     for (const p of PLAN) {
         if (x.only && !x.only.includes(p.permission)) { continue; }
         if (paused) { break; }
@@ -280,29 +413,26 @@ export async function runPermissions(x) {
             if (kind === "write" && !x.writesOn) {
                 stop = "writes not enabled (needs writes on and writesApproved true in the targets); " + need + " writes not made"; break;
             }
+            const stepsNeeded = kind === "read" ? p.reads.filter((st) => !st.optional || st.need.every((k) => targets[k])) : [p.write];
+            let derivedStop = null;
+            for (const st of stepsNeeded) {
+                for (const n of st.need) {
+                    const key = n.replace(/\[\]!?$/, "");
+                    if (!FIND[key] || have(key)) { continue; }
+                    const d = await deriveId(key);
+                    if (d) { derivedStop = d; break; }
+                }
+                if (derivedStop) { break; }
+            }
+            if (derivedStop && derivedStop.paused) { paused = derivedStop.paused; stop = paused; break; }
+            if (derivedStop && derivedStop.refuse) { x.err("REFUSED " + p.permission + ": " + derivedStop.refuse); stop = derivedStop.refuse; break; }
             const missing = checkNeeds(p, kind, targets, need);
             if (missing.length) { stop = "targets are missing: " + missing.join(", "); break; }
             const steps = p.reads.filter((st) => !st.optional || st.need.every((k) => targets[k]));
             const api = {
                 last: "",
                 fail: (step, message) => { api.last = step; x.err("FAIL " + p.permission + " [" + step + "] " + scrub(message) + " | made " + led.stat(p.permission).made + ", failed " + (led.stat(p.permission).failed + 1)); led.add({ type: "call", permission: p.permission, kind, counted: true, step, method: "-", endpoint: "-", tokenKind, ok: false, httpStatus: 0, errorCode: null, errorMessage: message }); return { ok: false, status: 0, code: null, message }; },
-                call: async ({ step, method, path: pth, params, counted }) => {
-                    api.last = step;
-                    if (x.budget) {
-                        if (x.budget.calls <= 0) { return { ok: false, budget: true, status: 0, code: null, message: "the call budget of this request is used" }; }
-                        x.budget.calls--;
-                    }
-                    const r = await graph(ctx, token, method, pth, params);
-                    let items = null, empty = false;
-                    if (r.ok && Array.isArray(r.data.data)) { items = r.data.data.length; empty = items === 0 && method === "GET"; }
-                    const query = method === "GET" && Object.keys(params).length ? "?" + new URLSearchParams(params).toString() : "";
-                    led.add({ type: "call", permission: p.permission, kind, counted: !!counted, step, method, endpoint: pth + query, paramKeys: method === "GET" ? undefined : Object.keys(params), tokenKind, app: LEAD_SYNC_APP_ID,
-                        ok: r.ok, httpStatus: r.status, items, empty, errorCode: r.ok ? null : r.code, errorSubcode: r.ok ? null : r.subcode || null, errorType: r.ok ? null : r.type || null, fbtrace: r.ok ? null : r.trace || null, errorMessage: r.ok ? null : r.message });
-                    if (!r.ok) { const st = led.stat(p.permission); x.err("FAIL " + p.permission + " [" + step + "] " + method + " " + pth + " -> HTTP " + r.status + " code " + r.code + ": " + scrub(r.message) + " | made " + st.made + ", failed " + st.failed); }
-                    else if (empty) { x.err("EMPTY " + p.permission + " [" + step + "] " + method + " " + pth + " answered 0 items (call accepted by Meta, but check the account has content)"); }
-                    await x.pause();
-                    return r;
-                }
+                call: async (spec) => { api.last = spec.step; return doCall(p.permission, kind, tokenKind, token, spec); }
             };
             while ((kind === "read" ? q.r - s.rOk : q.w - s.wOk) > 0) {
                 if (x.limit && thisRun >= x.limit) { stop = "paused at the limit of " + x.limit + " counted calls per permission"; break; }

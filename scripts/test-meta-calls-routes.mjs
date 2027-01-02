@@ -27,16 +27,17 @@ function world(o) {
     env.raw.exec("CREATE TABLE gm_meta_connections (client_id TEXT PRIMARY KEY, token_sealed TEXT NOT NULL, meta_business_id TEXT, meta_user_id TEXT, needs_reconnect INTEGER NOT NULL DEFAULT 0)");
     if (!x.noLeadRow) { env.raw.exec("INSERT INTO gm_meta_connections (client_id, token_sealed, meta_business_id, meta_user_id) VALUES ('" + CLIENT + "', 'sealed:" + USER_TOKEN + "', '9000000000000001', '8')"); }
     if (!x.noConnect) { connectClient(env, CLIENT, {}); }
+    if (x.noIg) { env.raw.exec("DELETE FROM social_connection WHERE network = 'instagram'"); }
     const r2 = fakeR2(); env.ASSETS = r2;
     const ops = { d1: 0, r2: 0, fetch: 0, d1Writes: [], opened: 0 };
     const rawDb = env.DB;
     env.DB = { prepare: (sql) => { if (!/^\s*select/i.test(sql)) { ops.d1Writes.push(sql.slice(0, 60)); } const st = rawDb.prepare(sql); const wrap = (fn) => async () => { ops.d1++; return fn(); }; return { bind: (...b) => { const s2 = st.bind(...b); return { first: wrap(() => s2.first()), all: wrap(() => s2.all()), run: wrap(() => s2.run()) }; } }; }, batch: rawDb.batch };
-    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false };
+    const meta = { calls: [], fail: null, appId: LEAD_SYNC_APP_ID, meId: CLIENT_PAGE, userAppId: LEAD_SYNC_APP_ID, rate: null, noSubscription: false, media: null, posts: null, pageComments: null, igComments: null, convs: null, igConvs: null };
     const reply = (body, status) => ({ ok: (status || 200) < 400, status: status || 200, json: async () => body, headers: { get: () => null } });
     const fetch = async (url, init) => {
         ops.fetch++;
         const u = new URL(url); const path = u.pathname.replace(/^\/v\d+\.\d+/, ""); const method = (init && init.method) || "GET"; const auth = init.headers.Authorization;
-        meta.calls.push({ method, path, auth, url: String(url), query: Object.fromEntries(u.searchParams) });
+        meta.calls.push({ method, path, auth, url: String(url), query: Object.fromEntries(u.searchParams), body: init.body ? String(init.body) : null });
         const isUser = auth === "Bearer " + USER_TOKEN;
         if (auth !== "Bearer " + CLIENT_TOKEN && !isUser) { return reply({ error: { code: 190, message: "Invalid OAuth access token " + auth, type: "OAuthException" } }, 400); }
         const key = method + " " + path;
@@ -48,6 +49,16 @@ function world(o) {
         if (key === "GET /me/accounts" || key === "GET /me/businesses") { return isUser ? reply(list(2)) : reply({ error: { code: 100, message: "needs user token", type: "OAuthException" } }, 400); }
         if (key === "GET /" + CLIENT_PAGE + "/subscribed_apps") { return reply({ data: meta.noSubscription ? [] : [{ id: LEAD_SYNC_APP_ID, subscribed_fields: ["feed", "leadgen"] }] }); }
         if (key === "POST /" + CLIENT_IG + "/media") { return reply({ id: "9001" }); }
+        const hoursAgo = (h) => new Date((meta.clock || T0) - h * 3600000).toISOString();
+        const ids = (a) => a.map((id) => ({ id }));
+        if (key === "GET /" + CLIENT_PAGE + "/published_posts") { return reply({ data: meta.posts || [{ id: CLIENT_PAGE + "_300", created_time: hoursAgo(50) }, { id: CLIENT_PAGE + "_301", created_time: hoursAgo(5) }] }); }
+        if (key === "GET /" + CLIENT_PAGE + "_301/comments") { return reply({ data: ids(meta.pageComments || [CLIENT_PAGE + "_401", CLIENT_PAGE + "_402"]) }); }
+        if (key === "GET /17900000000000099/comments") { return reply({ data: ids(meta.igComments || ["17900000000000501", "17900000000000502"]) }); }
+        if (key === "GET /" + CLIENT_PAGE + "/conversations") {
+            const ig = u.searchParams.get("platform") === "instagram";
+            return reply({ data: (ig ? meta.igConvs : meta.convs) || [{ id: "t_1", updated_time: hoursAgo(1), participants: { data: [{ id: ig ? CLIENT_IG : CLIENT_PAGE }, { id: ig ? "5000000000000888" : "5000000000000777" }] }, messages: { data: [{ from: { id: ig ? "5000000000000888" : "5000000000000777" }, created_time: hoursAgo(1) }, { from: { id: ig ? CLIENT_IG : CLIENT_PAGE }, created_time: hoursAgo(0.5) }] } }] });
+        }
+        if (key === "GET /" + CLIENT_IG + "/media") { return reply({ data: (meta.media || ["17900000000000099", "17900000000000098"]).map((id) => ({ id })) }); }
         if (method === "POST") { return reply({ id: "new1", success: true }); }
         return reply(list(3));
     };
@@ -288,6 +299,146 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
     const w3 = world();
     const r3 = await w3.run({ targets: TARGETS, writes: true, only: ["pages_manage_posts"] }, { deps: { fetch: async (u, i) => { if (/\/feed$/.test(u)) { throw new Error("timeout"); } return { ok: true, status: 200, json: async () => (/\/me\?/.test(u) ? { id: CLIENT_PAGE } : /\/app\?/.test(u) ? { id: LEAD_SYNC_APP_ID } : { data: [] }), headers: { get: () => null } }; } } });
     t("a write that times out is reported as outcome UNKNOWN and is not retried", [r3.json.problems.some((p) => /outcome is UNKNOWN/.test(p)), r3.json.calls_this_run.length], [true, 1]);
+}
+
+// ============ 4b. igMediaId: the runner finds it itself (nothing public is written by these tests: reads only) ==================================
+const NO_MEDIA_ID = (() => { const o = Object.assign({}, TARGETS); delete o.igMediaId; return o; })();
+const IG_MEDIA_GET = "GET /" + CLIENT_IG + "/media";
+{   // the derived id is used for the media comments read
+    const w = world();
+    const r1 = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
+    const comments = w.meta.calls.filter((c) => /^\/17900000000000099\/comments$/.test(c.path));
+    const mediaReads = w.meta.calls.filter((c) => c.method + " " + c.path === IG_MEDIA_GET);
+    t("igMediaId not given: the first id of GET /{igId}/media is read once and used for the media comments read", [r1.status, mediaReads.length, comments.length > 0, comments.every((c) => c.auth === "Bearer " + CLIENT_TOKEN)], [200, 1, true, true]);
+    t("the derive read is recorded as a counted instagram_basic read with the Page token, and nothing was written", [w.ledgerObj().events.filter((e) => e.type === "call" && e.permission === "instagram_basic" && e.counted && e.ok && e.kind === "read").length, w.meta.calls.filter((c) => c.method === "POST").length], [1, 0]);
+    t("the found media id is stored in the ledger as a plain id and shown by the ledger route", [w.ledgerObj().found.igMediaId, (await w.send("ledger", STAFF)).json.found_ids.igMediaId], ["17900000000000099", "17900000000000099"]);
+    t("the answer has no problems about targets and no token anywhere", [r1.json.problems.some((p) => /igMediaId|targets are missing/.test(p)), secretFree(r1.text + JSON.stringify(w.ledgerObj()) + logged.join("\n"))], [false, true]);
+    const all = await runUntilDone(w, { targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] }, 6);
+    t("the media comments reads finish (25) on the derived id over the next runs and the ledger counts them", [w.ledgerObj().stats.instagram_manage_comments.rOk >= 25 || w.ledgerObj().stats.instagram_manage_comments.rOk, all.every((r) => r.status === 200)], [true, true]);
+}
+{   // an id given in the request wins
+    const w = world();
+    const r = await w.run({ targets: Object.assign({}, NO_MEDIA_ID, { igMediaId: "17900000000000001" }), only: ["instagram_manage_comments"] });
+    t("igMediaId given: no media list read is made, the given id is used, nothing is stored as found", [r.status, w.meta.calls.filter((c) => c.method + " " + c.path === IG_MEDIA_GET).length, w.meta.calls.some((c) => c.path === "/17900000000000001/comments"), w.meta.calls.some((c) => c.path === "/17900000000000099/comments"), w.ledgerObj().found.igMediaId], [200, 0, true, false, undefined]);
+}
+{   // the same run reuses a media read it already made (no second read)
+    const w = world();
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_basic", "instagram_manage_comments"], limit: 3 });
+    t("the media list was already read by instagram_basic in this run: it is read once, and its first id is used", [r.status, w.meta.calls.filter((c) => c.method + " " + c.path === IG_MEDIA_GET).length, w.meta.calls.some((c) => c.path === "/17900000000000099/comments")], [200, 1, true]);
+}
+{   // zero media items: refused with the step, HTTP status, Meta code and item count; nothing invented
+    const w = world(); w.meta.media = [];
+    const n0 = logged.length;
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
+    const prob = (r.json.problems || []).join(" | ");
+    t("0 media items: refused, names the step, HTTP status, Meta code and the item count", [r.status, r.json.ok, /instagram_manage_comments: igMediaId was not given and cannot be found: step "ig\/media \(find igMediaId\)" GET \/\d+\/media -> HTTP 200, Meta code none, 0 items returned/.test(prob)], [200, false, true]);
+    t("0 media items: no comments read, no write, the empty read is in the ledger, the permission is BLOCKED", [w.meta.calls.some((c) => /\/comments$/.test(c.path)), w.meta.calls.filter((c) => c.method === "POST").length, w.ledgerObj().events.some((e) => e.type === "call" && e.permission === "instagram_basic" && e.empty === true && e.items === 0), r.json.summary.find((x) => x.permission === "instagram_manage_comments").state.startsWith("BLOCKED"), w.ledgerObj().found.igMediaId], [false, 0, true, true, undefined]);
+    t("0 media items: the log says so with the same counts", /REFUSED instagram_manage_comments: igMediaId was not given.*HTTP 200.*0 items returned/.test(logged.slice(n0).join("\n")), true);
+}
+{   // the media read fails: refused with the status and the code
+    const w = world(); w.meta.fail = /^GET \/[0-9]+\/media$/;
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
+    const prob = (r.json.problems || []).join(" | ");
+    t("a failed media read: refused with the step, HTTP 400, Meta code 10 and 0 items returned", [r.status, r.json.ok, /step "ig\/media \(find igMediaId\)" GET \/\d+\/media -> HTTP 400, Meta code 10: Fake failure.*\(0 items returned\)/.test(prob)], [200, false, true]);
+    t("a failed media read: no comments read, no write, the failure is recorded on instagram_basic with its code, no token shown", [w.meta.calls.some((c) => /\/comments$/.test(c.path)), w.meta.calls.filter((c) => c.method === "POST").length, w.ledgerObj().failures.filter((f) => f.permission === "instagram_basic").map((f) => [f.httpStatus, f.errorCode]), secretFree(r.text + JSON.stringify(w.ledgerObj()))], [false, 0, [[400, 10]], true]);
+}
+{   // Meta answers with an id that is not numeric: refused, never used
+    const w = world(); w.meta.media = ["abc_def"];
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
+    t("a media id that is not a plain numeric id is refused and never used in an address", [/first id is not a plain numeric id/.test((r.json.problems || []).join(" ")), w.meta.calls.some((c) => /abc_def/.test(c.path)), w.meta.calls.some((c) => /\/comments$/.test(c.path))], [true, false, false]);
+}
+{   // no Instagram account connected: says so, no read
+    const w = world({ noIg: true });
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] });
+    t("no Instagram account connected: refused with the reason, no media read", [/igId is missing; 0 media read/.test((r.json.problems || []).join(" ")), w.meta.calls.some((c) => /\/media$/.test(c.path))], [true, false]);
+}
+{   // a request budget too small for the media read pauses instead of failing
+    const w = world();
+    const r = await w.run({ targets: NO_MEDIA_ID, only: ["instagram_manage_comments"], max_calls: 4 });
+    t("budget too small for the media read: paused with a run-again note, no failure, no comments read", [/paused: this request's call budget is used before igMediaId could be read/.test(r.json.run.stopped || ""), r.json.problems.length, w.meta.calls.some((c) => /\/comments$/.test(c.path))], [true, 0, false]);
+}
+
+// ============ 4c. every other id the permissions need: testPostId, pageCommentIds, igCommentIds, pagePsid, igsid =================================
+// (the fake Meta takes writes; nothing here touches a real account)
+const without = (...keys) => { const o = Object.assign({}, TARGETS); for (const k of keys) { delete o[k]; } return o; };
+const posted = (w) => w.meta.calls.filter((c) => c.method === "POST");
+const problemsOf = (r) => (r.json.problems || []).join(" | ");
+const getsTo = (w, re) => w.meta.calls.filter((c) => c.method === "GET" && re.test(c.path));
+{   // testPostId
+    const w = world();
+    const r = await w.run({ targets: without("testPostId"), only: ["pages_read_user_content"] });
+    t("testPostId not given: the NEWEST post of GET /{pageId}/published_posts is used (the list came oldest first) and kept in the ledger", [r.status, w.meta.calls.some((c) => c.path === "/" + CLIENT_PAGE + "_301/comments"), w.meta.calls.some((c) => c.path === "/" + CLIENT_PAGE + "_300/comments"), w.ledgerObj().found.testPostId], [200, true, false, CLIENT_PAGE + "_301"]);
+    const g = world();
+    await g.run({ targets: TARGETS, only: ["pages_read_user_content"] });
+    t("testPostId given: no published_posts read is made, the given id is used", [getsTo(g, /published_posts$/).length, g.meta.calls.some((c) => c.path === "/" + CLIENT_PAGE + "_101/comments")], [0, true]);
+    const z = world(); z.meta.posts = [];
+    const rz = await z.run({ targets: without("testPostId"), only: ["pages_read_user_content"] });
+    t("0 published posts: refused with step, HTTP 200, Meta code none, 0 items and what would create the post; no comments read", [/testPostId was not given and cannot be found: step "page\/published_posts \(find testPostId\)" GET \/\d+\/published_posts -> HTTP 200, Meta code none, 0 items returned; the Page has 0 published posts; a real post must be published/.test(problemsOf(rz)), getsTo(z, /\/comments$/).length, posted(z).length], [true, 0, 0]);
+    const f = world(); f.meta.fail = /^GET \/[0-9]+\/published_posts$/;
+    const rf = await f.run({ targets: without("testPostId"), only: ["pages_read_user_content"] });
+    t("a failed published_posts read: refused with HTTP 400, Meta code 10 and 0 items returned", [/testPostId was not given and cannot be found: step "page\/published_posts \(find testPostId\)" GET .* -> HTTP 400, Meta code 10: Fake failure.*\(0 items returned\)/.test(problemsOf(rf)), getsTo(f, /\/comments$/).length], [true, 0]);
+}
+{   // pageCommentIds
+    const w = world();
+    const r = await w.run({ targets: without("testPostId", "pageCommentIds"), only: ["pages_manage_engagement"], writes: true });
+    const ps = posted(w).map((c) => c.path);
+    t("pageCommentIds not given: found from the newest post's comments (testPostId found first) and used by the reply writes; both kept in the ledger", [r.status, ps.length > 0, ps.every((x) => /^\/\d+_40[12]\/comments$/.test(x)), w.ledgerObj().found.pageCommentIds, w.ledgerObj().found.testPostId], [200, true, true, [CLIENT_PAGE + "_401", CLIENT_PAGE + "_402"], CLIENT_PAGE + "_301"]);
+    const g = world(); await g.run({ targets: TARGETS, only: ["pages_manage_engagement"], writes: true });
+    t("pageCommentIds given: no comments read, the given ids are used", [getsTo(g, /\/comments$/).length, posted(g).length > 0 && posted(g).every((c) => /^\/\d+_20[12]\/comments$/.test(c.path))], [0, true]);
+    const z = world(); z.meta.pageComments = [];
+    const rz = await z.run({ targets: without("testPostId", "pageCommentIds"), only: ["pages_manage_engagement"], writes: true });
+    t("the post has 0 comments: refused with step, HTTP 200, 0 items and \"a real person must comment\"; nothing written", [/pageCommentIds was not given and cannot be found: step "post\/comments \(find pageCommentIds\)" GET \/\d+_301\/comments -> HTTP 200, Meta code none, 0 items returned; the Page post has 0 comments; a real person must comment on it first/.test(problemsOf(rz)), posted(z).length], [true, 0]);
+    const f = world(); f.meta.fail = /^GET \/[0-9_]+\/comments$/;
+    const rf = await f.run({ targets: without("pageCommentIds"), only: ["pages_manage_engagement"], writes: true });
+    t("a failed comments read: refused with HTTP 400, Meta code 10; nothing written", [/pageCommentIds was not given and cannot be found: step "post\/comments \(find pageCommentIds\)".* -> HTTP 400, Meta code 10: Fake failure.*\(0 items returned\)/.test(problemsOf(rf)), posted(f).length], [true, 0]);
+    const d = world(); d.meta.posts = [];
+    const rd = await d.run({ targets: without("testPostId", "pageCommentIds"), only: ["pages_manage_engagement"], writes: true });
+    t("a dependency with no id (0 posts) is named in the refusal of the id that needs it", [/pageCommentIds was not given and cannot be found: it needs testPostId, which cannot be found \(step "page\/published_posts \(find testPostId\)".*0 items returned/.test(problemsOf(rd)), posted(d).length], [true, 0]);
+}
+{   // igCommentIds
+    const w = world();
+    const all = await runUntilDone(w, { targets: without("igMediaId", "igCommentIds"), only: ["instagram_manage_comments"], writes: true }, 8);
+    const ps = posted(w).map((c) => c.path);
+    t("igCommentIds not given: found from the derived media's comments and used by the reply writes (5 writes); kept in the ledger", [ps.length, ps.every((x) => /^\/1790000000000050[12]\/replies$/.test(x)), w.ledgerObj().found.igCommentIds, w.ledgerObj().stats.instagram_manage_comments.wOk], [5, true, ["17900000000000501", "17900000000000502"], 5]);
+    const z = world(); z.meta.igComments = [];
+    const rz = await runUntilDone(z, { targets: without("igMediaId", "igCommentIds"), only: ["instagram_manage_comments"], writes: true }, 5);
+    const last = rz[rz.length - 1];
+    t("the media has 0 comments: the reads finish, the write is refused with step, HTTP 200, 0 items and \"a real person must comment\"; nothing written", [/igCommentIds was not given and cannot be found: step "ig media\/comments \(find igCommentIds\)"|igCommentIds was not given and cannot be found: .*0 items returned; the Instagram media has 0 comments; a real person must comment on it first/.test(problemsOf(last)), posted(z).length], [true, 0]);
+}
+{   // pagePsid
+    const w = world();
+    const all = await runUntilDone(w, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    const sent = posted(w).filter((c) => c.path === "/" + CLIENT_PAGE + "/messages");
+    t("pagePsid not given: the other person's id from the Page conversations (never the Page's own id) is the message recipient; id and the time of the last inbound message are kept", [sent.length, sent.every((c) => JSON.parse(c.body).recipient.id === "5000000000000777"), w.ledgerObj().found.pagePsid, Number.isFinite(w.ledgerObj().found.pagePsidLastInboundMs)], [5, true, "5000000000000777", true]);
+    const g = world(); await runUntilDone(g, { targets: TARGETS, only: ["pages_messaging"], writes: true }, 8);
+    t("pagePsid given: the given id is used for every message", posted(g).filter((c) => /\/messages$/.test(c.path)).every((c) => JSON.parse(c.body).recipient.id === TARGETS.pagePsid), true);
+    const z = world(); z.meta.convs = [];
+    const rz = await runUntilDone(z, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    t("0 conversations: refused with step, HTTP 200, 0 items and \"a real person must send the Page a message\"; nothing sent", [/pagePsid was not given and cannot be found: step "page\/conversations \(find pagePsid\)" GET \/\d+\/conversations -> HTTP 200, Meta code none, 0 items returned; the Page has 0 conversations; a real person must send the Page a message first/.test(problemsOf(rz[rz.length - 1])), posted(z).length], [true, 0]);
+    const o = world(); o.meta.convs = [{ id: "t_9", participants: { data: [{ id: CLIENT_PAGE }, { id: "5000000000000777" }] }, messages: { data: [{ from: { id: "5000000000000777" }, created_time: new Date(T0 - 50 * 3600000).toISOString() }] } }];
+    const ro = await runUntilDone(o, { targets: without("pagePsid"), only: ["pages_messaging"], writes: true }, 8);
+    t("the last message from that person is 50 hours old: refused, says the 24 hour window is closed and when the message arrived; nothing sent", [/pagePsid was not given and cannot be found: .*more than 24 hours ago, so Meta would refuse a reply; a real person must message again first/.test(problemsOf(ro[ro.length - 1])), posted(o).length], [true, 0]);
+}
+{   // igsid
+    const w = world();
+    await runUntilDone(w, { targets: without("igsid"), only: ["instagram_manage_messages"], writes: true }, 8);
+    const sent = posted(w).filter((c) => c.path === "/" + CLIENT_IG + "/messages");
+    t("igsid not given: the other person's id from the Instagram conversations (never the account's own id) is the recipient; kept in the ledger", [sent.length, sent.every((c) => JSON.parse(c.body).recipient.id === "5000000000000888"), w.ledgerObj().found.igsid], [5, true, "5000000000000888"]);
+    const z = world(); z.meta.igConvs = [];
+    const rz = await runUntilDone(z, { targets: without("igsid"), only: ["instagram_manage_messages"], writes: true }, 8);
+    t("0 Instagram conversations: refused with step, HTTP 200, 0 items and \"a real person must send it a direct message\"; nothing sent", [/igsid was not given and cannot be found: step "page\/conversations instagram \(find igsid\)".*0 items returned; the Instagram account has 0 conversations; a real person must send it a direct message first/.test(problemsOf(rz[rz.length - 1])), posted(z).length], [true, 0]);
+    const f = world(); f.meta.fail = /^GET \/[0-9]+\/conversations$/;
+    const rf = await f.run({ targets: without("igsid"), only: ["instagram_manage_messages"], writes: true });
+    t("a failed conversations read stops the run with the step, HTTP 400 and Meta code 10 in the answer; nothing sent", [/HTTP 400 code 10/.test((rf.json.messages || []).join(" ")) || /code 10/.test(problemsOf(rf)), posted(f).length], [true, 0]);
+}
+{   // nothing secret, no D1 write, no write unless asked
+    const w = world();
+    const all = await runUntilDone(w, { targets: without("igMediaId", "igCommentIds", "testPostId", "pageCommentIds", "pagePsid", "igsid"), writes: true }, 30);
+    const last = all[all.length - 1];
+    t("every id missing at once: all 14 permissions reach the full count with writes approved, the found ids are in the ledger, no token anywhere, no D1 write", [last.json.done_count, Object.keys(w.ledgerObj().found).filter((k) => !/LastInbound/.test(k)).sort(), secretFree(all.map((r) => r.text).join("") + JSON.stringify(w.ledgerObj()) + logged.join("\n")), w.ops.d1Writes], [14, ["igCommentIds", "igMediaId", "igsid", "pageCommentIds", "pagePsid", "testPostId"], true, []]);
+    const n = world();
+    await runUntilDone(n, { targets: without("pageCommentIds", "igCommentIds", "pagePsid", "igsid") }, 8);
+    t("writes not requested: ids for writes are never looked for and nothing is written", [posted(n).length, n.meta.calls.some((c) => /participants/.test(c.url))], [0, false]);
 }
 
 // ============ 5. static checks ============================================================================================================================

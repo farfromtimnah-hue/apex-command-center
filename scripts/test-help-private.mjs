@@ -489,7 +489,7 @@ async function bodyBytes(res) { return new Uint8Array(await res.arrayBuffer()); 
     const gm = new Map(REAL.guides.map((x) => [x.id, x]));
     for (const m of refused.filter((_, i) => i % 7 === 0)) {
       const owners = W.helpFileOwners(m);
-      const mayBy = owners.some((id) => W.helpGuideVisibleTo(gm.get(id), REAL.groups, role));
+      const mayBy = owners.some((id) => W.helpGuideVisibleTo(gm.get(id), REAL.groups, role, "*"));
       const url = await w.helpMintLink(o.env, ORIGIN, m, g);
       const r = await w.handleGetHelpFile(new Request(url, { headers: { "CF-Connecting-IP": ip } }), o.env, new URL(url).pathname);
       tried++;

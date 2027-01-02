@@ -407,7 +407,7 @@ async function staleAlerts(env, ms, deps) {
 // ---- the screen --------------------------------------------------------------
 function connections(env, businessId) {
     return env.DB.prepare(
-        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, sealed_refresh, scopes, state, unavailable, last_success_at, last_attempt_at " +
+        "SELECT id, business_id, network, account_key, language, name, handle, account_id, sealed_token, sealed_refresh, scopes, state, unavailable, last_success_at, last_attempt_at, last_error " +
         "FROM social_connection WHERE business_id = ?"
     ).bind(businessId).all().then((r) => (r.results || []).sort((a, b) =>
         (CARD_ORDER[a.network] - CARD_ORDER[b.network]) || (a.language === "pt" ? -1 : 1)));
@@ -461,6 +461,7 @@ export async function socialCards(env, businessId, ms) {
             state: state,
             updated_at: conn.last_success_at,
             tried_at: conn.last_attempt_at,
+            last_error: (conn.state === "failed" || conn.state === "needs_reconnect") && conn.last_error ? String(conn.last_error).replace(/[^A-Za-z0-9 _.:-]/g, "").slice(0, 60) : null,
             can_refresh: canRefresh,
             numbers: net.shown.map((m) => ({
                 metric: m,

@@ -4,7 +4,7 @@
 //
 //   node scripts/test-social-inbox-redesign.mjs
 import { makeEnv, platform, routes, rows, one, iso, T0, DAY, HOUR, here, read, deliver, payload, item as kitItem, IG_EN } from "./social-inbox-everything-kit.mjs";
-import { handleBsSocialInboxPlus, TRANSLATE_DAILY_CAP, SELFTEST_SENTENCES, TRANSLATE_MAX_MESSAGES, TRANSLATE_MAX_CHARS, translationSystem } from "../worker/social-inbox-redesign.mjs";
+import { handleBsSocialInboxPlus, claudeTranslate, translateServerOn, TRANSLATE_DAILY_CAP, SELFTEST_SENTENCES, TRANSLATE_MAX_MESSAGES, TRANSLATE_MAX_CHARS, translationSystem } from "../worker/social-inbox-redesign.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox, CLIENT_INBOX_ACTIONS } from "../worker/social-inbox-routes.mjs";
 import { handleBsSocialComments, handlePortalSocialComments, CLIENT_COMMENT_ACTIONS } from "../worker/social-inbox-comment-routes.mjs";
 import { deletePerson } from "../worker/social-inbox.mjs";
@@ -22,7 +22,8 @@ const t = (label, actual, expected) => {
 
 // ---- the world -------------------------------------------------------------------------------------------------------------------
 function world() {
-  const env = makeEnv({ CLAUDE_API_KEY: "CLAUDE-KEY-FAKE-9" }, { comments: true });
+  // SOCIAL_INBOX_TRANSLATE_SERVER "1" = the server translation switch ON (the Anthropic path). The OFF behaviour has its own block below.
+  const env = makeEnv({ CLAUDE_API_KEY: "CLAUDE-KEY-FAKE-9", SOCIAL_INBOX_TRANSLATE_SERVER: "1" }, { comments: true });
   env.raw.exec("ALTER TABLE users ADD COLUMN display_name TEXT");
   env.raw.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT");
   env.raw.exec("UPDATE users SET display_name = 'Pra. Alice' WHERE email = 'alice@x.test'; UPDATE users SET display_name = 'Pr. Rafa', avatar_url = 'avatars/rafa.png' WHERE email = 'rafa@x.test'; UPDATE users SET display_name = 'Nicole' WHERE email = 'nicole@x.test'");
@@ -350,6 +351,56 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   const ov = world(); ov.env.TRANSLATE_MODEL = "claude-sonnet-5-6"; ov.h.as("rafa@x.test", "rafa"); await ov.h.plus("translate", { text: "oi", target: "en" });
   const ov2 = world(); ov2.env.TRANSLATE_MODEL = "gpt-evil"; ov2.h.as("rafa@x.test", "rafa"); await ov2.h.plus("translate", { text: "oi", target: "en" });
   t("a Worker variable may override the model with a claude id only; anything else is ignored", [ov.h.claude.calls[0].body.model, ov2.h.claude.calls[0].body.model], ["claude-sonnet-5-6", "claude-haiku-5-5"]);
+}
+
+// ---- the server translation switch OFF (2027-01-02): message text never reaches Anthropic ---------------------------------------------------------
+{
+  for (const setting of [undefined, "0", "", "true", "yes", " 1", "on"]) {
+    const { env, h } = world();
+    if (setting === undefined) { delete env.SOCIAL_INBOX_TRANSLATE_SERVER; } else { env.SOCIAL_INBOX_TRANSLATE_SERVER = setting; }
+    h.as("rafa@x.test", "rafa");
+    conv(env, "o1", { name: "Maria", lang: "pt", at: iso(T0), preview: "x" });
+    const secret = "OFF-SECRET-WORDS-" + "z".repeat(4);
+    msg(env, "om1", "o1", { text: secret, at: iso(T0) });
+    const before = logged.length;
+    let fetches = 0;
+    const f0 = h.deps.fetch; h.deps.fetch = async (u, o) => { fetches++; return f0(u, o); };
+    const th = await h.plus("translate-thread", { kind: "dm", id: "o1", target: "en" });
+    const one = await h.plus("translate", { text: secret, target: "en" });
+    h.as("nicole@x.test", "developer");
+    const st = await h.plus("translate-selftest", {});
+    const label = "flag " + JSON.stringify(setting) + ": ";
+    t(label + "translate-thread, translate and the self test answer 503 server_off with the calm English and Portuguese words", [th.status, th.body.server_off, th.body.en, th.body.pt, one.status, one.body.server_off, st.status, st.body.server_off],
+      [503, true, "Translation runs on your device. It is not available on this browser. Try Chrome on a computer.", "A tradução roda no seu aparelho. Ela não está disponível neste navegador. Tente o Chrome em um computador.", 503, true, 503, true]);
+    t(label + "ZERO requests to Anthropic and zero outward requests of any kind (mock fetch never called)", [h.claude.calls.length, fetches], [0, 0]);
+    t(label + "nothing stored and no message text in any log line", [rows(env, "SELECT COUNT(*) n FROM social_inbox_translation")[0].n, logged.slice(before).join("\n").indexOf(secret)], [0, -1]);
+  }
+  // the second lock: calling the Claude function itself with the switch off never fetches
+  const { env, h } = world(); delete env.SOCIAL_INBOX_TRANSLATE_SERVER;
+  let n = 0; const r = await claudeTranslate(env, { fetch: async () => { n++; return { ok: true, json: async () => ({}) }; }, claudeUrl: "https://api.anthropic.com/v1/messages" }, ["hello"], "pt");
+  t("claudeTranslate called directly with the switch OFF returns not ok (503, server_off) and never calls fetch", [r.ok, r.status, r.server_off, n], [false, 503, true, 0]);
+  t("translateServerOn is true only for exactly \"1\"", [translateServerOn({}), translateServerOn({ SOCIAL_INBOX_TRANSLATE_SERVER: "1" }), translateServerOn({ SOCIAL_INBOX_TRANSLATE_SERVER: "0" }), translateServerOn(null)], [false, true, false, false]);
+  // the flag ON path still works end to end (the one in the block above uses the same world)
+  const on = world(); on.h.as("rafa@x.test", "rafa"); conv(on.env, "n1", { name: "Ana", lang: "pt", at: iso(T0), preview: "x" }); msg(on.env, "nm1", "n1", { text: "oi", at: iso(T0) });
+  const okr = await on.h.plus("translate-thread", { kind: "dm", id: "n1", target: "en" });
+  t("switch ON: the Anthropic path still translates (one call, cached row stored)", [okr.status, okr.body.translations[0].text, on.h.claude.calls.length], [200, "[tr] oi", 1]);
+  // failure paths name the call that failed and what came back (rule 15)
+  on.h.claude.mode = "down"; msg(on.env, "nm2", "n1", { text: "tchau", at: iso(T0 + 5000) });
+  const before = logged.length; const dn = await on.h.plus("translate-thread", { kind: "dm", id: "n1", target: "en" });
+  t("switch ON, Anthropic unreachable: 502, the log names the call that failed (translate: no answer Error), no text", [dn.status, logged.slice(before).join("\n").indexOf("translate: no answer") >= 0, logged.slice(before).join("\n").indexOf("tchau")], [502, true, -1]);
+  on.h.claude.mode = "bad"; msg(on.env, "nm3", "n1", { text: "sumiu", at: iso(T0 + 9000) });
+  const b2 = await on.h.plus("translate-thread", { kind: "dm", id: "n1", target: "en" });
+  t("switch ON, Anthropic answers the wrong shape: 502 with the plain bilingual error", [b2.status, b2.body.en], [502, "The translation did not work. Try again."]);
+}
+
+// ---- the request body is never read before the 503 (switch OFF) -----------------------------------------------------------------------------------
+{
+  const { env, h } = world(); delete env.SOCIAL_INBOX_TRANSLATE_SERVER; h.as("rafa@x.test", "rafa");
+  let reads = 0;
+  const res = await handleBsSocialInboxPlus({ url: "https://x/api/bs/social/inbox/translate", json: async () => { reads++; return { text: "BODY-MUST-STAY-UNREAD", target: "en" }; }, text: async () => { reads++; return ""; }, clone() { reads++; return this; } }, env, "translate", h.deps);
+  t("switch OFF: the 503 is answered with the request body never read (json, text and clone not touched)", [res.status, reads], [503, 0]);
+  const res2 = await handleBsSocialInboxPlus({ url: "https://x/api/bs/social/inbox/translate/thread", json: async () => { reads++; return {}; } }, env, "translate-thread", h.deps);
+  t("switch OFF: the same for translate-thread", [res2.status, reads], [503, 0]);
 }
 
 // ---- customer picture addresses ---------------------------------------------------------------------------------------------------------------

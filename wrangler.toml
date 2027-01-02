@@ -134,6 +134,8 @@ SOCIAL_INBOX_ENABLED = "1"
 SOCIAL_INBOX_MARK_SEEN = "1"
 SOCIAL_INBOX_TYPING = "1"
 SOCIAL_INBOX_ATTACH_SEND = "1"
+# Inbox translation by the server (sends message text to Anthropic) is OFF: only "1" turns it on. Decided 2027-01-02 for Meta App Review; translation runs on the device (Chrome) instead. Leave unset or "0".
+SOCIAL_INBOX_TRANSLATE_SERVER = "0"
 # The connector's permanent public address (decided 2026-12-07). Owners paste <this>/mcp into Claude.
 MCP_PUBLIC_ORIGIN = "https://mcp.resonateai.online"
 # Run B phase 11: where a consulting business that staff turned off is sent

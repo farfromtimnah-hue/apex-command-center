@@ -393,6 +393,16 @@ const ment = (env, id, o) => env.raw.prepare("INSERT INTO social_inbox_mention (
   t("switch ON, Anthropic answers the wrong shape: 502 with the plain bilingual error", [b2.status, b2.body.en], [502, "The translation did not work. Try again."]);
 }
 
+// ---- the request body is never read before the 503 (switch OFF) -----------------------------------------------------------------------------------
+{
+  const { env, h } = world(); delete env.SOCIAL_INBOX_TRANSLATE_SERVER; h.as("rafa@x.test", "rafa");
+  let reads = 0;
+  const res = await handleBsSocialInboxPlus({ url: "https://x/api/bs/social/inbox/translate", json: async () => { reads++; return { text: "BODY-MUST-STAY-UNREAD", target: "en" }; }, text: async () => { reads++; return ""; }, clone() { reads++; return this; } }, env, "translate", h.deps);
+  t("switch OFF: the 503 is answered with the request body never read (json, text and clone not touched)", [res.status, reads], [503, 0]);
+  const res2 = await handleBsSocialInboxPlus({ url: "https://x/api/bs/social/inbox/translate/thread", json: async () => { reads++; return {}; } }, env, "translate-thread", h.deps);
+  t("switch OFF: the same for translate-thread", [res2.status, reads], [503, 0]);
+}
+
 // ---- customer picture addresses ---------------------------------------------------------------------------------------------------------------
 {
   const { env, p, h } = world();

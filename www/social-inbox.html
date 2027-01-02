@@ -1435,9 +1435,13 @@ function escHtml(str) {
     // Decided 2027-01-02 for Meta App Review: no customer text goes to a third party. The server fallback (Anthropic) is OFF on the
     // Worker unless SOCIAL_INBOX_TRANSLATE_SERVER is "1"; when it is off the server answers { server_off: true } and the page says so calmly.
     var deviceTr = {};   // one translator per language pair
-    var serverOff = false;   // set once the server said its translation is off
+    // Build time constant: the server translation (Anthropic) is OFF. With it false the page never calls the server translate routes and never sends typed
+    // text anywhere. To turn the fallback on in a later submission set SOCIAL_INBOX_TRANSLATE_SERVER "1" on the Worker AND make this true (window.APEX_SERVER_TRANSLATE = true is how the tests do it).
+    var SERVER_TRANSLATE = window.APEX_SERVER_TRANSLATE === true;
+    var serverOff = !SERVER_TRANSLATE;   // also set once the server said its translation is off
     function noDeviceText() { return t("A tradução roda no seu aparelho. Ela não está disponível neste navegador. Tente o Chrome em um computador.", "Translation runs on your device. It is not available on this browser. Try Chrome on a computer."); }
-    // Resolves a translator for from -> to, or null when this browser or this pair cannot do it on the device.
+    // Resolves a translator for from -> to; null when this browser or this pair cannot do it on the device;
+    // "press" when the language pack must be downloaded and the browser wants a fresh click (NotAllowedError).
     function deviceTranslator(from, to) {
       var key = from + ">" + to;
       if (deviceTr[key]) { return Promise.resolve(deviceTr[key]); }
@@ -1446,24 +1450,41 @@ function escHtml(str) {
       var o = { sourceLanguage: from, targetLanguage: to };
       return T.availability(o).then(function (av) {
         if (av === "unavailable") { return null; }
-        if (av !== "available") { state.trMsg = t("Preparando o idioma no seu aparelho (só na primeira vez)...", "Getting the language ready on your device (first time only)..."); }
-        return T.create(o).then(function (tr) { deviceTr[key] = tr; return tr; });
-      }).catch(function () { return null; });
+        if (av !== "available") { state.trMsg = t("Preparando o idioma no seu aparelho (só na primeira vez)...", "Getting the language ready on your device (first time only)..."); renderDetail(); }
+        return T.create(o).then(function (tr) { deviceTr[key] = tr; state.trMsg = ""; return tr; });
+      }).catch(function (e) { return e && e.name === "NotAllowedError" ? "press" : null; });
+    }
+    function pressAgainText() { return t("O idioma precisa ser baixado no seu aparelho. Aperte Traduzir de novo.", "The language has to be downloaded to your device. Press Translate again."); }
+    // Which language an outbound (staff) message is in: the page asks the device's language detector when it has one. Staff write in their own
+    // language on the mirror side, but a reply that was translated for the customer is in the customer's language. No detector: the customer's.
+    function outboundSource(text, cust, mirror) {
+      var D = typeof window !== "undefined" ? window.LanguageDetector : null;
+      if (!D || typeof D.create !== "function") { return Promise.resolve(cust); }
+      return D.create().then(function (d) { return d.detect(text); }).then(function (r) {
+        var top = r && r[0];
+        return top && top.confidence >= 0.6 && String(top.detectedLanguage).slice(0, 2) === mirror ? mirror : cust;
+      }).catch(function () { return cust; });
     }
     // The texts of the open item, newest first, as { ref, text } (the same set the server route would read).
     function localTexts(i) {
       var out = [];
-      if (i.kind === "dm") { ((state.detail && state.detail.messages) || []).slice().reverse().forEach(function (m) { if (m.text && m.direction !== "event") { out.push({ ref: m.id, text: m.text }); } }); }
+      if (i.kind === "dm") { ((state.detail && state.detail.messages) || []).slice().reverse().forEach(function (m) { if (m.text && m.direction !== "event") { out.push({ ref: m.id, text: m.text, mine: m.direction === "out" || m.direction === "echo" }); } }); }
       else if (i.kind === "comment") { ((state.cdetail && state.cdetail.comments) || []).forEach(function (c) { if (c.text && !c.is_reaction && c.status !== "deleted") { out.push({ ref: c.id, text: c.text }); } }); }
       else { var mt = i.preview || (state.mdetail && state.mdetail.text) || ""; if (mt) { out.push({ ref: i.id, text: mt }); } }
       return out.slice(0, 30);
     }
     function deviceThread(i, tr) {
-      var list = localTexts(i), key = state.openKey;
+      var list = localTexts(i), key = state.openKey, cust = custLang(i), mirror = mirrorLang(i);
       return list.reduce(function (p, m) {
         return p.then(function () {
           if (state.openKey !== key) { return null; }
-          return tr.translate(String(m.text).slice(0, 2000)).then(function (out) { state.trMap[m.ref] = out; if (state.openKey === key) { renderDetail(); } });
+          var txt = String(m.text).slice(0, 2000);
+          // a staff message already in the mirror (staff) language needs no translation: show it as it is
+          var src = m.mine ? outboundSource(txt, cust, mirror) : Promise.resolve(cust);
+          return src.then(function (from) {
+            if (from === mirror) { state.trMap[m.ref] = txt; return null; }
+            return tr.translate(txt);
+          }).then(function (out) { if (out !== null) { state.trMap[m.ref] = out; } if (state.openKey === key) { renderDetail(); } });
         });
       }, Promise.resolve());
     }
@@ -1473,6 +1494,7 @@ function escHtml(str) {
       state.trBusy = true; state.trMsg = ""; renderDetail();
       return deviceTranslator(custLang(i), target).then(function (tr) {
         if (state.openKey !== key) { return null; }
+        if (tr === "press") { state.trBusy = false; state.trMsg = pressAgainText(); renderDetail(); return null; }
         if (tr) {
           return deviceThread(i, tr).then(function () { if (state.openKey !== key) { return null; } state.trBusy = false; state.trMsg = ""; renderDetail(); })
             .catch(function () { if (state.openKey !== key) { return null; } state.trBusy = false; state.trMsg = t("A tradução no seu aparelho não funcionou. Tente de novo.", "The translation on your device did not work. Try again."); renderDetail(); });
@@ -1494,6 +1516,7 @@ function escHtml(str) {
       var key = state.openKey;
       return deviceTranslator(mirrorLang(i), custLang(i)).then(function (tr) {
         if (state.openKey !== key) { return null; }
+        if (tr === "press") { state.trBusy = false; state.trMsg = pressAgainText(); renderDetail(); return null; }
         if (tr) {
           return tr.translate(v.slice(0, 2000)).then(function (out) {
             if (state.openKey !== key) { return null; }   // a translation for one customer never lands in another customer's reply box

@@ -134,6 +134,7 @@ function boot(opts) {
     navigator: { clipboard: { writeText: async (s) => { ctx.clipboard = s; } } }, isEn: () => ctx.en, t: (a, b) => (ctx.en ? b : a), apiFetch: router, FormData: function () { this.append = () => {}; }
   };
   if (o.client) { win.SocialMode = { client: true, connected: true, token: () => "x", path: (p) => p, boot() {} }; }
+  if (o.serverTr !== false) { win.APEX_SERVER_TRANSLATE = true; }   // the page's server fallback constant: ON for the older tests, OFF in the blocks that test the default
   win.window = win; ctx.win = win;
   vm.createContext(win); vm.runInContext(script, win);
   const text = () => Object.values(doc.nodes).map((n) => n.textContent).join(" ").replace(/\s+/g, " ");
@@ -480,8 +481,8 @@ const OPENED_TR = { d1: { conversation: mkConv({ id: "d1" }), window_open: true,
   t("on device: the typed reply is translated en to pt in the browser into the REAL reply box, nothing posted to any translate or reply route", [made[made.length - 1], c.find(c.doc.nodes.inboxDetail, (n) => n.id === "replyText").value, c.posted.filter((p) => /inbox\/(translate|reply)/.test(p[0])).length], [["create", "en", "pt"], "[dev pt] Our plan is $49 a month.", 0]);
 }
 {
-  // a browser with no Translator and the server switch OFF: a calm message in English, no text to anyone, and the server is asked once only
-  const c = boot(); c.opened = OPENED_TR; c.serverOff = true; await c.start();
+  // the DEFAULT page (server translation constant OFF) in a browser with no Translator: calm message, ZERO posts to any translate route, typed words go nowhere
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; await c.start();
   c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
   const msg = "Translation runs on your device. It is not available on this browser. Try Chrome on a computer.";
@@ -489,19 +490,19 @@ const OPENED_TR = { d1: { conversation: mkConv({ id: "d1" }), window_open: true,
   const cols = c.all(c.doc.nodes.inboxDetail, (n) => n.className === "ib-col");
   const mir = c.find(cols[1], (n) => n.id === "mirrorReply"); mir.value = "PRIVATE WORDS"; mir.fire("input");
   c.btnByText(cols[1], "Translate").click(); await c.flush();
-  t("typed words are NOT posted anywhere once the server said it is off; the same calm message shows", [c.posted.filter((p) => p[0] === "/api/bs/social/inbox/translate").length, JSON.stringify(c.posted).indexOf("PRIVATE WORDS"), c.serverCalls, c.doc.nodes.inboxDetail.textContent.indexOf(msg) >= 0], [0, -1, 1, true]);
+  t("default page, no Translator: NO request to any translate route at all (not even the thread one), typed words are in no request, the calm message shows", [c.posted.filter((p) => /inbox\/translate/.test(p[0])).length, JSON.stringify(c.posted).indexOf("PRIVATE WORDS"), c.serverCalls || 0, c.doc.nodes.inboxDetail.textContent.indexOf(msg) >= 0], [0, -1, 0, true]);
   c.en = false; c.btnByText(c.doc.nodes.inboxDetail, "Close translate") || 0;
 }
 {
   // Portuguese wording
-  const c = boot(); c.opened = OPENED_TR; c.serverOff = true; c.en = false; await c.start();
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; c.en = false; await c.start();
   c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Traduzir").click(); await c.flush();
   t("Portuguese: the calm message is in Portuguese", /A tradução roda no seu aparelho\. Ela não está disponível neste navegador\. Tente o Chrome em um computador\./.test(c.doc.nodes.inboxDetail.textContent), true);
 }
 {
   // the pair is unavailable on the device: falls to the server, which is off: the calm message
-  const c = boot(); c.opened = OPENED_TR; c.serverOff = true; await c.start();
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; await c.start();
   c.win.Translator = { availability: async () => "unavailable", create: async () => { throw new Error("must not be called"); } };
   c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
@@ -514,6 +515,48 @@ const OPENED_TR = { d1: { conversation: mkConv({ id: "d1" }), window_open: true,
   c.rows(c.boxes()[0])[0].click(); await c.flush();
   c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
   t("device translate() throws: the page says the translation on the device did not work, and posts nothing", [/The translation on your device did not work\. Try again\./.test(c.doc.nodes.inboxDetail.textContent), c.posted.filter((p) => /inbox\/translate/.test(p[0])).length], [true, 0]);
+}
+{
+  // fallback constant ON (a later submission) but the Worker switch OFF: the server answers 503 server_off once, the calm message shows, typed text is posted never after that
+  const c = boot(); c.opened = OPENED_TR; c.serverOff = true; await c.start();
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
+  c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
+  const cols = c.all(c.doc.nodes.inboxDetail, (n) => n.className === "ib-col");
+  const mir = c.find(cols[1], (n) => n.id === "mirrorReply"); mir.value = "PRIVATE WORDS"; mir.fire("input");
+  c.btnByText(cols[1], "Translate").click(); await c.flush();
+  t("constant ON, Worker OFF: the thread route is asked once (ids only), the typed words are never posted, the calm message shows", [c.posted.filter((p) => p[0] === "/api/bs/social/inbox/translate/thread").length, JSON.stringify(c.posted).indexOf("PRIVATE WORDS"), c.serverCalls, /Translation runs on your device/.test(c.doc.nodes.inboxDetail.textContent)], [1, -1, 1, true]);
+}
+{
+  // create() refused without a click (NotAllowedError): an accurate message, not "not available"
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; await c.start();
+  c.win.Translator = { availability: async () => "downloadable", create: async () => { const e = new Error("needs a click"); e.name = "NotAllowedError"; throw e; } };
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
+  c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
+  const x = c.doc.nodes.inboxDetail.textContent;
+  t("NotAllowedError on create: the page says to press Translate again, not that translation is unavailable", [/Press Translate again/.test(x), /not available on this browser/.test(x)], [true, false]);
+}
+{
+  // the "getting the language ready" note shows while the pack downloads
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; await c.start();
+  let release; const gate = new Promise((r) => { release = r; });
+  c.win.Translator = { availability: async () => "downloadable", create: async () => { await gate; return { translate: async (x) => "[dev] " + x }; } };
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
+  c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
+  t("while the language downloads the note Getting the language ready shows", /Getting the language ready on your device/.test(c.doc.nodes.inboxDetail.textContent), true);
+  release(); await c.flush();
+  t("after the download the note is gone and the mirror is filled", [/Getting the language ready/.test(c.doc.nodes.inboxDetail.textContent), /\[dev\] Olá!/.test(c.doc.nodes.inboxDetail.textContent)], [false, true]);
+}
+{
+  // staff outbound text: one already in the staff (mirror) language is shown as it is; the customer's words are translated from the customer's language
+  const c = boot({ serverTr: false }); c.opened = OPENED_TR; await c.start();
+  const calls = [];
+  c.win.Translator = { availability: async () => "available", create: async (o) => ({ translate: async (x) => { calls.push([o.sourceLanguage, o.targetLanguage, x]); return "[dev] " + x; } }) };
+  c.win.LanguageDetector = { create: async () => ({ detect: async (x) => [{ detectedLanguage: /Hello/.test(x) ? "en" : "pt", confidence: 0.9 }] }) };
+  c.opened = { d1: { conversation: mkConv({ id: "d1" }), window_open: true, window_hours_left: 20, messages: [
+    { id: "m1", direction: "inbound", mid: "mid1", text: "Oi! Quanto custa?", attachments: [], created_at: iso(48) }, { id: "m2", direction: "out", text: "Hello, it is $49", sent_by: "rafa@x.test", attachments: [], created_at: iso(49) }, { id: "m3", direction: "out", text: "Olá, custa 49", sent_by: "rafa@x.test", attachments: [], created_at: iso(50) }] } };
+  c.rows(c.boxes()[0])[0].click(); await c.flush();
+  c.btnByText(c.doc.nodes.inboxDetail, "Translate").click(); await c.flush();
+  t("staff text detected as English (the mirror) is not run through pt to en; Portuguese customer and staff text is translated pt to en", calls.map((x) => x[0] + ">" + x[1] + ":" + x[2].slice(0, 5)), ["pt>en:Olá, ", "pt>en:Oi! Q"]);
 }
 
 out("\n" + (fails ? fails + " FAILED" : "all passed"));

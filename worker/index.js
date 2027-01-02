@@ -80361,7 +80361,7 @@ function socialInboxPlusDeps() {
 }
 // The Meta App Review call ledger (worker/social-meta-calls-routes.mjs): staff only, the test client only.
 function metaCallsDeps() {
-    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, cors: CORS_HEADERS };
+    return { fetch: function(u, o) { return fetch(u, o); }, notify: notifyNicoleTelegram, open: tokenOpen, authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, cors: CORS_HEADERS };
 }
 function socialPublishDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram, push: pushToUsers,

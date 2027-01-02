@@ -31,6 +31,15 @@ export const WRITES_REQUIRED = 5;
 export const MAX_FAILURES_PER_PERMISSION = 5;
 export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014]);
 export const ID = /^[0-9]+(_[0-9]+)?$/;
+// ---- the app wide rate limit (read Meta's rate limiting page 2027-01-02) ---------------------------------------------------------------
+// One limit is shared with every real customer of Apex (Lead Sync, inbox, publishing), so the runner watches Meta's usage headers and
+// stops BEFORE the limit, and never calls again after Meta says "limit reached".
+export const USAGE_STOP_PCT = 50;        // stop the run when any usage number is at or above this percent
+export const USAGE_FREE_PCT = 20;        // a new run may start within PACE_MS of the last one only when the last seen usage is under this
+export const PACE_MS = 10 * 60 * 1000;   // the minimum gap between two runs (unless usage is under USAGE_FREE_PCT)
+export const WAIT_DEFAULT_MS = 15 * 60 * 1000;   // when Meta gives no time: the wait the runner asks for
+export const RUN_CALLS_HARD_MAX = 60;    // never more than this many Graph calls in one run
+
 // Ids the runner finds by itself from its own reads and keeps in the ledger as plain, non secret ids (never a token).
 export const FOUND_KEYS = ["testPostId", "igMediaId", "pageCommentIds", "igCommentIds", "pagePsid", "igsid"];
 // Meta's window to answer a person is 24 hours; the runner refuses above 23 (a safety margin), when it finds the id and again when it sends.
@@ -281,6 +290,51 @@ export function summaryRows(led) {
     });
 }
 
+// Meta's usage headers: X-App-Usage {call_count,total_time,total_cputime}, X-Business-Use-Case-Usage {id: [{type,call_count,total_cputime,
+// total_time,estimated_time_to_regain_access}]}, and X-Page-Usage if it is ever sent (not in Meta's current page; read the same way).
+// Percent numbers only. Returns null when no header was sent, else { rows, peak: {header, field, pct, id, type}, eta_min }.
+export function parseUsage(headers) {
+    const get = (n) => { try { return headers && typeof headers.get === "function" ? headers.get(n) : null; } catch (e) { return null; } };
+    const json = (n) => { const v = get(n); if (!v) { return null; } try { return JSON.parse(v); } catch (e) { return null; } };
+    const rows = [];
+    const add = (header, o, id) => {
+        if (!o || typeof o !== "object") { return; }
+        const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+        rows.push({ header, id: id || null, type: typeof o.type === "string" ? o.type.replace(/[^A-Za-z_ ]/g, "").slice(0, 40) : null, call_count: num(o.call_count), total_time: num(o.total_time), total_cputime: num(o.total_cputime), eta_min: num(o.estimated_time_to_regain_access) });
+    };
+    add("X-App-Usage", json("x-app-usage"), null);
+    add("X-Page-Usage", json("x-page-usage"), null);
+    const buc = json("x-business-use-case-usage");
+    if (buc && typeof buc === "object") { for (const id of Object.keys(buc).slice(0, 8)) { for (const e of (Array.isArray(buc[id]) ? buc[id] : []).slice(0, 8)) { add("X-Business-Use-Case-Usage", e, String(id).replace(/[^0-9]/g, "").slice(0, 30)); } } }
+    if (!rows.length) { return null; }
+    let peak = null;
+    for (const r of rows) { for (const f of ["call_count", "total_time", "total_cputime"]) { if (!peak || r[f] > peak.pct) { peak = { header: r.header, field: f, pct: r[f], id: r.id, type: r.type }; } } }
+    return { rows, peak, eta_min: Math.max(0, ...rows.map((r) => r.eta_min)) };
+}
+export function trackUsage(state, r) { if (state && r && r.usage && r.usage.peak && (!state.peak || r.usage.peak.pct > state.peak.pct)) { state.peak = r.usage.peak; } if (state && r && r.usage) { state.last = r.usage.peak; state.eta_min = Math.max(state.eta_min || 0, r.usage.eta_min || 0); } }
+export const isRateAnswer = (r) => !!r && !r.ok && !r.budget && (RATE_LIMIT_CODES.has(r.code) || r.status === 429 || /unblock your rate limit|request limit reached|rate limit/i.test(String(r.message || "")));
+// A run stops for good (no further call, no retry) when Meta says the limit is reached, and stops cleanly when the usage is at or above the
+// stop percent. info = { step, method, path, nowMs, scrub }. Returns null or { kind, text, untilMs, waitMs, header, field, pct, code, status }.
+export function haltOf(r, info) {
+    const now = info.nowMs, shown = (ms) => easternText(ms);
+    const scr = info.scrub || ((t) => t);
+    if (isRateAnswer(r)) {
+        const m = /in\s+(\d{1,4})\s*min/i.exec(String(r.message || ""));
+        const waitMs = m ? Number(m[1]) * 60000 : (r.usage && r.usage.eta_min ? r.usage.eta_min * 60000 : WAIT_DEFAULT_MS);
+        const until = now + waitMs;
+        const pk = r.usage && r.usage.peak;
+        return { kind: "rate", step: info.step, path: info.path, status: r.status, code: r.code === null || r.code === undefined ? null : r.code, header: pk ? pk.header : null, field: pk ? pk.field : null, pct: pk ? pk.pct : null, waitMs, untilMs: until,
+            text: "STOPPED, rate limited at step \"" + info.step + "\": " + info.method + " " + info.path + " -> HTTP " + r.status + ", Meta code " + (r.code === null || r.code === undefined ? "none" : r.code) + ": " + scr(r.message || "no message").slice(0, 200) + ". This limit is APP WIDE: real customers' Lead Sync, inbox and publishing share it. No more calls were made in this run and none are retried; wait a few minutes, then run again: Meta " + (m ? "says" : "gave no time, so the runner asks for about 15 minutes; it says") + " access returns about " + shown(until) + " (" + Math.ceil(waitMs / 60000) + " minutes)" };
+    }
+    const pk = r && r.usage && r.usage.peak;
+    if (pk && pk.pct >= USAGE_STOP_PCT) {
+        const eta = r.usage.eta_min || 0, until = eta ? now + eta * 60000 : null;
+        return { kind: "usage", step: info.step, path: info.path, status: r.status, code: null, header: pk.header, field: pk.field, pct: pk.pct, waitMs: eta ? eta * 60000 : PACE_MS, untilMs: until || now + PACE_MS,
+            text: "STOPPED before the limit: Meta's " + pk.header + " header says " + pk.field + " is " + pk.pct + " percent (the runner stops at " + USAGE_STOP_PCT + "), seen on the answer of step \"" + info.step + "\" (" + info.method + " " + info.path + "). No more calls were made in this run. Run again later: " + (eta ? "Meta estimates access is back at " + shown(until) + " (estimated_time_to_regain_access " + eta + " minutes)" : "the next run is accepted 10 minutes after this one ends, or at once when the usage is under " + USAGE_FREE_PCT + " percent") };
+    }
+    return null;
+}
+
 // ---- one Graph call ----------------------------------------------------------------------------------------------------
 function errOf(status, e) { return { ok: false, status, code: typeof e.code === "number" ? e.code : null, subcode: e.error_subcode || null, type: e.type || null, trace: e.fbtrace_id || null, message: String(e.message || "no message") }; }
 // ctx: { base, fetch, timeoutMs }. The token goes only in the Authorization header, never in an address.
@@ -297,6 +351,8 @@ export async function graph(ctx, token, method, pth, params) {
     try {
         const res = await ctx.fetch(url, init);
         let body = null; try { body = await res.json(); } catch (e) { body = null; }
+        const usage = parseUsage(res.headers);
+        const out = await (async () => {
         if (res.ok && body && typeof body === "object" && !body.error) {
             if (method !== "GET" && body.success === false) { return { ok: false, status: res.status, code: null, message: "Meta answered success:false" }; }
             if (method !== "GET" && body.success !== true && !body.id && !body.message_id) { return { ok: false, status: res.status, code: null, message: "write answered without success or id (keys: " + Object.keys(body).join(",") + ")" }; }
@@ -304,6 +360,9 @@ export async function graph(ctx, token, method, pth, params) {
         }
         if (res.ok && !(body && body.error)) { return { ok: false, status: res.status, code: null, message: "unreadable answer (HTTP " + res.status + " with no JSON object)" }; }
         return body && body.error ? errOf(res.status, body.error) : { ok: false, status: res.status, code: null, message: "HTTP " + res.status + " with no Meta error body" };
+        })();
+        out.usage = usage;
+        return out;
     } catch (e) {
         return { ok: false, status: 0, code: null, message: "network: " + (e && e.name === "AbortError" ? "timeout" : (e && e.message) || "failed") };
     } finally { clearTimeout(timer); }
@@ -350,6 +409,8 @@ export async function runPermissions(x) {
     led.tokenMode = x.tokenMode === "user" ? "user" : "default";
     const readWithUser = led.tokenMode === "user" && !!tokens.user;
     const nowMs = () => (led.now ? led.now() : Date.now());
+    let halt = null;   // set when Meta says the limit is reached or the usage header is at the stop percent: the whole run stops
+    const haltPaused = () => (halt.kind === "usage" ? "paused: " + halt.text : halt.text);
     const evalRead = (f, r) => {
         const data = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
         const picked = r.ok ? f.pick(data, targets) : { ids: [] };
@@ -376,11 +437,14 @@ export async function runPermissions(x) {
     // One counted or uncounted Graph call, written to the ledger. The permission is named by the caller, so a read made to find an id
     // is recorded under the permission that read belongs to, even while another permission is the one being worked on.
     const doCall = async (permission0, kind, tokenKind, token, { step, method, path: pth, params, counted, deriveFor }) => {
+        if (halt) { return { ok: false, budget: true, halted: true, status: 0, code: null, message: "the run was stopped: " + halt.text }; }
         if (x.budget) {
             if (x.budget.calls <= 0) { return { ok: false, budget: true, status: 0, code: null, message: "the call budget of this request is used" }; }
             x.budget.calls--;
         }
         const r = await graph(ctx, token, method, pth, params);
+        trackUsage(x.usageState, r);
+        if (!halt) { halt = haltOf(r, { step, method, path: pth, nowMs: nowMs(), scrub }); if (halt) { x.err((halt.kind === "rate" ? "RATE LIMIT " : "USAGE STOP ") + halt.text); } }
         // a read made only to FIND an id that fails is not a failure of the permission it belongs to (it must not eat that permission's failure cap)
         const permission = deriveFor && !r.ok ? "_derive" : permission0;
         let items = null, empty = false;
@@ -430,9 +494,11 @@ export async function runPermissions(x) {
         }
         let res = seen[key];
         if (!res) {
+            if (halt) { return { paused: haltPaused() }; }
             if (x.budget && x.budget.calls < 2) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
             const r = await doCall(f.perm, "read", dKind, readWithUser ? tokens.user : tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true, deriveFor: key });
             if (x.afterCall) { await x.afterCall("read"); }
+            if (halt) { return { paused: haltPaused() }; }
             if (r.budget) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
             res = evalRead(f, r);
             if (res.ok && res.ids.length && !f.window) { keep(key, res); }
@@ -535,6 +601,7 @@ export async function runPermissions(x) {
                     : await p.write.run(targets, k, api);
                 thisRun++;
                 if (x.afterCall) { await x.afterCall(kind); }
+                if (halt) { paused = haltPaused(); stop = paused; break; }
                 if (r.budget) { paused = "paused: this request's call budget is used; run it again to continue from the ledger"; stop = paused; break; }
                 if (r.ok) { consecutive = 0; rateHits = 0; continue; }
                 if (RATE_LIMIT_CODES.has(r.code)) {
@@ -557,5 +624,5 @@ export async function runPermissions(x) {
             else { led.add({ type: "blocked", permission: p.permission, reason: stop }); problems.push(p.permission + ": " + stop); }
         }
     }
-    return { problems, paused };
+    return { problems, paused, halt };
 }

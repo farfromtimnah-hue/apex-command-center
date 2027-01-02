@@ -429,7 +429,7 @@ for (const f of FAMILIES) {
     t("not ticked: no ads permission", new URL(n.json.url).searchParams.get("scope").split(",").filter((x) => /^ads_/.test(x)), []);
     const bad = await portal(w.env, w.p, "client:test", "POST", "/api/portal/social/connect/start", { body: { ads: "yes" } });
     t("ads must be true or false", bad.status, 400);
-    t("there is one scope builder: scopesForPurposes (the ads names are never written into the scope list by hand)", [(read("worker/social-connect.mjs").match(/scopesForPurposes\(\["ads_read", "ads_manage"\]\)/g) || []).length, /q\.set\("scope"[^\n]*"ads_(read|management)"/.test(read("worker/social-connect.mjs"))], [1, false]);
+    t("there is one scope builder: scopesForPurposes (the ads names are never written into the scope list by hand)", [(read("worker/social-connect.mjs").match(/scopesForPurposes\(\["ads_read", "ads_manage"\]\)/g) || []).length, /\.concat\(\[[^\]]*"ads_/.test(read("worker/social-connect.mjs"))], [1, false]);
 }
 // ============ no token, email or secret anywhere =============================================================================================
 {

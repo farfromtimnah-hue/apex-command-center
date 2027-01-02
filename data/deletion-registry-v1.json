@@ -1678,6 +1678,61 @@
    "action": "delete",
    "where": "client_id = ?1",
    "order": 50
+  },
+  "phone_numbers": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_settings": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_user_prefs": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_calls": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_call_events": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_transcripts": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_usage": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_rate": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_blocks": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_tool_tokens": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
+  },
+  "phone_agent_versions": {
+   "action": "delete",
+   "where": "client_id = ?1",
+   "order": 50
   }
  },
  "export": {

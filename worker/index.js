@@ -25,6 +25,7 @@ import { portalSocialRoute } from "./social-portal.mjs";
 import { isSocialClientBusiness } from "./social-business.mjs";
 import { handlePortalSocialYoutube, eraseYoutubeBusiness as socialYoutubeErase, youtubeClientReady as socialYoutubeClientReady, youtubeClientCallback as socialYoutubeClientCallback, youtubePendingCleanup as socialYoutubePendingCleanup, youtubeReleaseLeftovers as socialYoutubeRelease } from "./social-youtube-connect.mjs";
 import { handleBsSocialCollab, collabTick as socialCollabTick, onUnsupportedMessage as socialCollabHook } from "./social-collab.mjs";
+import * as PHONE from "./phone.mjs";
 import HERO_GALLERY_PRIVATE_V1 from "../data/hero-gallery-private-v1.json";
 import CONTRACT_STATE_RIDERS_V1 from "../data/contract-state-riders-v1.json";
 import CONTRACT_STATE_CHECKLIST_V1 from "../data/contract-state-checklist-v1.json";
@@ -21934,6 +21935,12 @@ function clientRequestAllowed(path, method, clientId) {
     // handler itself (a seller session is refused there, not here).
     if ((path === "/api/me/outstanding-invoices" || path === "/api/me/today-schedule") && method === "GET") { return true; }
     if (path === "/api/gm/activity" && method === "GET") { return true; }
+    // Phone add-on phase 1 (worker/phone.mjs): the call log, one call, what the caller said, and the settings. Exact paths only.
+    // Every handler takes the business from the session (never from the request) and checks the role; a salesperson has a shorter list below.
+    if (path === "/api/phone/settings" && (method === "GET" || method === "PUT")) { return true; }
+    if (path === "/api/phone/calls" && method === "GET") { return true; }
+    if (/^\/api\/phone\/calls\/[A-Za-z0-9_-]{1,64}$/.test(path) && method === "GET") { return true; }
+    if (/^\/api\/phone\/calls\/[A-Za-z0-9_-]{1,64}\/(outcome|spam|not-customer)$/.test(path) && method === "POST") { return true; }
     var base = "/api/clients/" + clientId;
     if (path === base && method === "GET") { return true; }
     if (path.indexOf(base + "/") === 0) {
@@ -22288,6 +22295,11 @@ function sellerRequestAllowed(path, method, clientId) {
     if (path === "/api/me/adult-confirm" && method === "POST") { return true; }
     // Learn (Aprenda) search: same read only route the owner has.
     if (path === "/api/help/ask" && method === "POST") { return true; }
+    // Phone add-on phase 1: a salesperson reads the calls of their own customers only (the handler filters in SQL) and saves what the caller said.
+    if (path === "/api/phone/settings" && method === "GET") { return true; }
+    if (path === "/api/phone/calls" && method === "GET") { return true; }
+    if (/^\/api\/phone\/calls\/[A-Za-z0-9_-]{1,64}$/.test(path) && method === "GET") { return true; }
+    if (/^\/api\/phone\/calls\/[A-Za-z0-9_-]{1,64}\/outcome$/.test(path) && method === "POST") { return true; }
     // Learn (Aprenda) suggestion: same route the owner has.
     if (path === "/api/help/suggest" && method === "POST") { return true; }
     // Learn (Aprenda) phase B: the guide list, the public set and the signed file links.
@@ -25655,7 +25667,9 @@ var LOGIN_ROLE_DENY_SETTINGS = [
     { m: "GET", base: /^seller-logins$/ },
     { m: "GET", base: /^gm\/seller-login-requests$/ },
     { m: "*", abs: "/api/gm/people" },
-    { m: "*", absRe: /^\/api\/gm\/people\// }
+    { m: "*", absRe: /^\/api\/gm\/people\// },
+    // Phone add-on: the phone settings are the owner's (the handler refuses a partner too).
+    { m: "PUT", abs: "/api/phone/settings" }
 ];
 var LOGIN_ROLE_DENY_MONEY = [
     // Financeiro tab (gmfinance) and its report.
@@ -71442,6 +71456,85 @@ async function handlePostTwilioInbound(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// PHONE ADD-ON, phase 1 (foundation). The logic lives in worker/phone.mjs; these are the thin routes.
+//   POST /api/phone/voice   Twilio's voice webhook. Signed with TWILIO_VOICE_SIGNING_KEY ONLY (twilioSignatureOk is handed in; the text reply
+//                           route above and its secret are not touched). Answers a fixed test message and logs the call. Nothing rings.
+//   POST /api/phone/status  Twilio's call status callback (signed the same way).
+//   GET/PUT /api/phone/settings, GET /api/phone/calls[/:id], POST /api/phone/calls/:id/(outcome|spam|not-customer): the owner's screens.
+// The business always comes from the dialed number (webhook) or from the signed in session (owner routes), never from a body or a query.
+// ---------------------------------------------------------------------------
+async function phoneEdgeLimited(env, key) {
+    if (!env || !env.PHONE_LIMITER) { return false; }
+    var r = await env.PHONE_LIMITER.limit({ key: key });
+    return !!r && r.success === false;
+}
+
+async function handlePhoneVoice(request, env) {
+    return PHONE.handleVoice(request, env, { signatureFn: twilioSignatureOk, edgeLimited: function(key) { return phoneEdgeLimited(env, key); } });
+}
+
+async function handlePhoneStatus(request, env) {
+    return PHONE.handleStatus(request, env, { signatureFn: twilioSignatureOk });
+}
+
+// The session of an owner route. Apex staff roles have no business: they get an empty answer, never another business's rows.
+async function phoneSession(request, env) {
+    var user = await authenticate(request, env);
+    if (!user) { return { reply: jsonErr("Unauthorized", 401) }; }
+    var log = function(m) { console.log(m); };
+    if (user.role !== "client" || !user.client_id) {
+        return { ctx: { db: env.DB, clientId: null, owner: false, seller: null, email: "", tz: null, log: log } };
+    }
+    var lr = user.login_role;
+    if (lr && ["client", "seller", "partner", "staff_finance", "staff"].indexOf(lr) === -1) { return { reply: jsonErr("Forbidden", 403) }; }
+    var seller = effectiveSellerName(user, request);
+    if (lr === "seller" && !seller) { return { reply: jsonErr("Forbidden", 403) }; }
+    var tz = null;
+    try { tz = await resolveRequestZone(request, env, user.client_id); }
+    catch (e) { console.log("phone session: resolveRequestZone failed: " + (e && e.message ? e.message : e) + " (no time zone, the screen uses its own)"); }
+    return { ctx: { db: env.DB, clientId: user.client_id, owner: !lr || lr === "client", seller: seller || null, email: String(user.email || user.username || ""), tz: tz, log: log } };
+}
+
+function phoneReply(r, ctx) {
+    if (r.status === 200) {
+        var b = r.body || {};
+        if (ctx && ctx.tz && (b.calls || b.call)) { b.tz = ctx.tz; }
+        return jsonOk(b);
+    }
+    return jsonErr((r.body && r.body.error) || "Phone request failed.", r.status);
+}
+
+async function handlePhoneApi(request, env, path, method) {
+    try {
+        var s = await phoneSession(request, env);
+        if (s.reply) { return s.reply; }
+        var ctx = s.ctx;
+        var q = {};
+        new URL(request.url).searchParams.forEach(function(v, k) { if (!Object.prototype.hasOwnProperty.call(q, k)) { q[k] = v; } });
+        // client_id in a query or a body is never read: the business is the session's.
+        if (path === "/api/phone/settings" && method === "GET") { return phoneReply(await PHONE.apiSettingsGet(ctx), ctx); }
+        if (path === "/api/phone/calls" && method === "GET") { return phoneReply(await PHONE.apiCallsList(ctx, q), ctx); }
+        var m = path.match(/^\/api\/phone\/calls\/([A-Za-z0-9_-]{1,64})(?:\/(outcome|spam|not-customer))?$/);
+        if (m && !m[2] && method === "GET") { return phoneReply(await PHONE.apiCallGet(ctx, m[1]), ctx); }
+        var body = null;
+        if (method === "PUT" || method === "POST") {
+            var text = "";
+            try { text = await request.text(); } catch (eRead) { return jsonErr(method + " " + path + ": the body could not be read (0 fields): " + (eRead && eRead.message ? eRead.message : eRead), 400); }
+            if (text.length > 65536) { return jsonErr(method + " " + path + ": the body is " + text.length + " characters, the most allowed is 65536 (0 fields read).", 413); }
+            try { body = text ? JSON.parse(text) : {}; }
+            catch (eJson) { return jsonErr(method + " " + path + ": the body is not valid JSON (0 fields read).", 400); }
+        }
+        if (path === "/api/phone/settings" && method === "PUT") { return phoneReply(await PHONE.apiSettingsPut(ctx, body), ctx); }
+        if (m && m[2] === "outcome" && method === "POST") { return phoneReply(await PHONE.apiCallOutcome(ctx, m[1], body), ctx); }
+        if (m && (m[2] === "spam" || m[2] === "not-customer") && method === "POST") { return phoneReply(await PHONE.apiCallFlag(ctx, m[1], m[2] === "spam" ? "spam" : "not_customer", body), ctx); }
+        return jsonErr(method + " " + path + ": no such phone route (0 items).", 404);
+    } catch (e) {
+        console.log("phone api failed at " + method + " " + path + ": " + (e && e.message ? e.message : e));
+        return jsonErr(method + " " + path + " failed: " + (e && e.message ? e.message : "unknown error") + " (0 items returned).", 500);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // APPOINTMENT REMINDERS. Pr. Rafa asked (2026-10-15) for a push one hour
 // before every appointment, for staff and for clients' own calendars. Nicole
 // had designed a time-sensitive meeting push at iOS-build time (prompt written
@@ -82316,6 +82409,10 @@ async function handleFetchRoutes(request, env, ctx) {
         if (path === "/api/stripe/webhook"       && method === "POST") { return handleStripeWebhook(request, env); }
         if (path === "/api/stripe/billing-webhook" && method === "POST") { return handlePostBillingWebhook(request, env); }
         if (path === "/api/twilio/inbound"       && method === "POST") { return handlePostTwilioInbound(request, env); }
+        // Phone add-on phase 1: Twilio's signed webhooks (no session; the signature is the proof) and the owner's routes.
+        if (path === "/api/phone/voice")  { return handlePhoneVoice(request, env); }
+        if (path === "/api/phone/status") { return handlePhoneStatus(request, env); }
+        if (/^\/api\/phone\/(settings|calls(\/[A-Za-z0-9_-]{1,64}(\/(outcome|spam|not-customer))?)?)$/.test(path)) { return handlePhoneApi(request, env, path, method); }
         if (path === "/api/text-replies"         && method === "GET")  { return handleGetTextReplies(request, env); }
         if (path === "/api/fireflies/transcripts" && method === "GET")  { return handleGetFirefliesTranscripts(request, env); }
         if (path === "/api/fireflies/pull"        && method === "POST") { return handlePostFirefliesPull(request, env); }

@@ -154,9 +154,11 @@ export function buildTwiml(text, lang) {
 export function twimlResponse(text, lang, reason, status) {
   return new Response(buildTwiml(text, lang), {
     status: status || 200,
-    headers: { "Content-Type": "text/xml; charset=utf-8", "Cache-Control": "no-store", "X-Phone-Reason": String(reason || "ok").slice(0, 200) }
+    headers: { "Content-Type": "text/xml; charset=utf-8", "Cache-Control": "no-store", "X-Phone-Reason": headerText(reason || "ok") }
   });
 }
+// A header value is plain printable ASCII (a database error can carry any character).
+function headerText(v) { return String(v).replace(/[^\x20-\x7E]/g, "?").slice(0, 200); }
 function plainResponse(text, status) {
   return new Response(String(text), { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }
@@ -407,6 +409,7 @@ async function voiceFlow(request, env, deps, ctx) {
       test: biz.role === "test" ? 1 : 0, ai_flags_json: JSON.stringify({ p1_steps: ctx.steps })
     }));
   } catch (e) { return twimlResponse(phoneMessage("trouble", "en"), "en", e.message); }
+  ctx.steps.d1_call_insert = inserted ? "ok n=1" : "ok n=0 (CallSid already there)";
   if (!inserted) {
     ctx.log("phone voice: call insert found the CallSid already there (0 rows inserted), same answer");
     return twimlResponse(phoneMessage("test", who.language), who.language, "replay");
@@ -419,6 +422,7 @@ async function voiceFlow(request, env, deps, ctx) {
       if (typeof ctx.db.batch === "function") { await ctx.db.batch([ctx.db.prepare(BUMP).bind(clientId, key, hour), ctx.db.prepare(BUMP).bind(clientId, key, day)]); }
       else { await bump(ctx.db, clientId, key, hour); await bump(ctx.db, clientId, key, day); }
     });
+    ctx.steps.d1_rate_bump = "ok n=2";
   } catch (e) { ctx.steps.d1_rate_bump = "failed: " + e.step; }   // runStep already logged it; the call itself is already saved
   ctx.log("phone voice logged: call for the number ending " + last4(to) + ", caller ending " + last4(form.From) + ", match " + who.lead_match + ", steps " + JSON.stringify(ctx.steps));
   return twimlResponse(phoneMessage("test", who.language), who.language, "logged");
@@ -639,7 +643,7 @@ export async function apiCallGet(ctx, id) {
     outcome: row.outcome, their_words: row.their_words, summary: row.summary, callback_promised_for: row.callback_promised_for,
     callback_done_at: row.callback_done_at, spam: row.spam, not_customer: row.not_customer, test: row.test,
     sound_available: !!row.audio_key, sound_removed_on: !row.audio_key && row.audio_expires_at ? String(row.audio_expires_at).slice(0, 10) : null,
-    transcript: transcript ? transcript.text : null
+    transcript: transcript ? transcript.text : null, can_flag: !ctx.seller
   };
   return { status: 200, body: { call } };
 }

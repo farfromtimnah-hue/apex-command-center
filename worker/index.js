@@ -55854,6 +55854,24 @@ async function handleGetGmMetaStatus(id, request, env) {
     }
 }
 
+// STAFF ONLY TEST START. Apex staff (developer, rafa, alice) can start the Lead Sync sign-in of the TEST client under the login configuration
+// that asks for all 14 social permissions (SOCIAL_CLIENT_META_LOGIN_CONFIG_ID), so the test token can be made to hold them. Asked for by
+// the body field login_config: "social" on the normal connect route. Nothing else changes: no new secret, the customers' configuration
+// (META_LOGIN_CONFIG_ID) is never touched, the callback is the same (it never reads the configuration id). Any other caller, business or
+// setup is refused with the reason, and no sign-in state is written.
+function metaTestLoginRefusal(user, clientId, cfg, env, want) {
+    var no = function (pt, en) { return { pt: pt, en: en }; };
+    if (want !== "social") { return no("login_config n\u00e3o \u00e9 v\u00e1lido.", "login_config must be \"social\" (or left out)."); }
+    if (!isAdminRole(user)) { return no("S\u00f3 a equipe da Apex pode iniciar este login de teste.", "Only Apex staff (a developer, Rafa or Alice session) can start the test login; a customer cannot."); }
+    if (clientId !== "test-client-temp-001") { return no("Este login de teste \u00e9 s\u00f3 para o cliente de teste.", "This login is only for the test client test-client-temp-001; it is refused for every other business."); }
+    var ca = clientMetaApp(env);
+    if (ca.mode !== "client") { return no("O app do cliente n\u00e3o est\u00e1 configurado.", "The client app settings (SOCIAL_CLIENT_META_APP_ID and SOCIAL_CLIENT_META_APP_SECRET) are not both set on the Worker, so there is no client login configuration to use."); }
+    if (ca.appId !== "2636167286809966") { return no("O app do cliente n\u00e3o \u00e9 o Apex Lead Sync.", "The Worker's client app is not Apex Lead Sync 2636167286809966."); }
+    if (ca.appId !== cfg.app_id) { return no("O app do Lead Sync difere do app do cliente.", "The Lead Sync sign-in app (META_APP_ID) differs from the client app, so a configuration of the client app cannot be used with it."); }
+    if (!ca.configId) { return no("Falta a configura\u00e7\u00e3o de login do cliente.", "SOCIAL_CLIENT_META_LOGIN_CONFIG_ID is not set on the Worker."); }
+    return null;
+}
+
 // POST /api/clients/:id/gm/meta/connect   (owner only)
 // Answers { url }: Meta's sign-in address, carrying a fresh single-use state.
 async function handlePostGmMetaConnect(id, request, env) {
@@ -55862,6 +55880,15 @@ async function handlePostGmMetaConnect(id, request, env) {
         var block = metaOwnerGuard(user, id);
         if (block) { return block; }
         var cfg = metaSettings(env);
+        // the staff only test start: an optional body field, refused with its reason for anyone or anything else
+        var startBody = null;
+        try { startBody = await request.json(); } catch (e) { startBody = null; }
+        var wantLogin = startBody && typeof startBody === "object" && startBody.login_config !== undefined ? startBody.login_config : null;
+        if (wantLogin !== null) {
+            var refused = metaTestLoginRefusal(user, id, cfg, env, wantLogin);
+            if (refused) { return jsonErr2(refused.pt, refused.en, 403, { refused: true }); }
+            cfg = Object.assign({}, cfg, { config_id: clientMetaApp(env).configId });
+        }
         if (!cfg.ready || !(await metaTablesReady(env))) { return metaNotAvailable(); }
         var state = gmEstNewToken();
         await env.DB.prepare(

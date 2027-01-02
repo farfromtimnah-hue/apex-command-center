@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { makeDb, build, fnSrc, varSrc, workerSrc } from "./fixtures/d1-shim.mjs";
 import { collectPages } from "../worker/social-connect.mjs";
+import { clientMetaApp } from "../worker/social-meta.mjs";
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
@@ -17,7 +18,7 @@ const gmSrc = readFileSync(new URL("gm.js", root), "utf8");
 const dtSrc = readFileSync(new URL("datetime.js", root), "utf8");
 const migration = readFileSync(new URL("migrations/meta_lead_ads.sql", root), "utf8");
 
-const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "sessionSellerName", "actorName",
+const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientAccess", "isAdminRole", "metaTestLoginRefusal", "sessionSellerName", "actorName",
   "tokenEncKey", "tokenIsSealed", "tokenSeal", "tokenOpen", "bytesToB64", "b64ToBytes", "gmStr", "gmEstNewToken",
   "gmLogLeadEvents", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaOwnerGuard", "metaHex", "metaHmac", "metaSafeEqual",
@@ -116,6 +117,7 @@ function world(opts) {
     authenticate: async () => user,
     fetch: fakeFetch,
     collectPages: collectPages,
+    clientMetaApp: clientMetaApp,
     REQUEST_CTX: new WeakMap(),
     gmLeadGeocodeIfNeeded: async () => {}, // address geocoding (Census) is not under test here; no network
     gmGetConfig: async () => ({ cycle_months: ["Outubro", "Novembro"] }),
@@ -831,6 +833,61 @@ function brokenFinishDb(w) {
   ok(w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_pages")[0].c === 0, "finish: and NOTHING is connected (no fall back to the old way)");
   const f = await read(await w.F.handlePostGmMetaFinish("c1", post("/x", { code: "a".repeat(48) }), w.env));
   ok(f.status >= 500 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "finish: on a database error the finish route answers an error, nothing connected");
+}
+
+
+// ── the staff only test start: the connect route, under the client login configuration, for the test client only
+{
+  const CLIENT_SECRET = "client-app-secret-zz91";
+  const CLIENT_ENV = Object.assign({}, ENV_OK, { SOCIAL_CLIENT_META_APP_ID: "2636167286809966", SOCIAL_CLIENT_META_APP_SECRET: CLIENT_SECRET, SOCIAL_CLIENT_META_LOGIN_CONFIG_ID: "1011142448441380" });
+  const TESTC = "test-client-temp-001";
+  const DEV = { role: "developer", client_id: null, username: "nicole", display_name: "Nicole" };
+  const RAFA = { role: "rafa", client_id: null, username: "rafa", display_name: "Rafa" };
+  const ALICE = { role: "alice", client_id: null, username: "alice", display_name: "Alice" };
+  const TEST_OWNER = { role: "client", client_id: TESTC, login_role: "client", display_name: "Test Owner", username: "testowner" };
+  const start = async (w, who, clientId, body) => { user = who; return read(await w.F.handlePostGmMetaConnect(clientId, body === undefined ? post("/x") : post("/x", body), w.env)); };
+  const states = (w) => w.d.q("SELECT COUNT(*) AS c FROM gm_meta_oauth_states")[0].c;
+  const w = world({ env: CLIENT_ENV });
+  w.d.raw.prepare("INSERT INTO clients (id, name, language) VALUES (?, 'Test Client', 'en')").run(TESTC);
+  const expectDefault = "https://www.facebook.com/" + "v" ;   // only the parts that matter are compared below
+  const norm = await start(w, OWNER, "c1");
+  const nu = new URL(norm.data.url);
+  ok(nu.searchParams.get("config_id") === "cfg-123" && nu.searchParams.get("client_id") === "2636167286809966", "test start: a normal start (no field) still uses META_LOGIN_CONFIG_ID, unchanged");
+  const normStaff = await start(w, DEV, "c1", {});
+  ok(new URL(normStaff.data.url).searchParams.get("config_id") === "cfg-123", "test start: staff without the field also get the customer configuration, unchanged");
+  const noOther = await start(w, OWNER, "c1", { other: 1 });
+  ok(new URL(noOther.data.url).searchParams.get("config_id") === "cfg-123" && nu.origin === new URL(noOther.data.url).origin && nu.pathname === new URL(noOther.data.url).pathname, "test start: an unknown body field changes nothing (same address shape)");
+  for (const [who, name] of [[DEV, "developer"], [RAFA, "rafa"], [ALICE, "alice"]]) {
+    const before = states(w);
+    const r = await start(w, who, TESTC, { login_config: "social" });
+    const u = new URL(r.data.url);
+    ok(r.status === 200 && u.searchParams.get("config_id") === "1011142448441380" && u.searchParams.get("client_id") === "2636167286809966" && u.searchParams.get("redirect_uri") === norm.data.url && false || (r.status === 200 && u.searchParams.get("config_id") === "1011142448441380" && u.searchParams.get("client_id") === "2636167286809966" && u.searchParams.get("redirect_uri") === nu.searchParams.get("redirect_uri") && states(w) === before + 1), "test start: " + name + " on the test client gets config 1011142448441380, the same app id and the same redirect address, one state row");
+  }
+  const refusals = [
+    [OWNER, TESTC, { login_config: "social" }, /Forbidden/, "a customer of another business, refused by the owner guard before the field is read"],
+    [TEST_OWNER, TESTC, { login_config: "social" }, /Only Apex staff/, "the test client's owner session"],
+    [DEV, "c1", { login_config: "social" }, /only for the test client test-client-temp-001/, "another business"],
+    [DEV, TESTC, { login_config: "other" }, /must be .{1,2}social/, "an unknown value"]
+  ];
+  for (const [who, cid, body, re, label] of refusals) {
+    const before = states(w);
+    const r = await start(w, who, cid, body);
+    ok(r.status === 403 && re.test(r.text) && states(w) === before && !/1011142448441380/.test(r.text), "test start refused (" + label + "): 403, says why, no state written");
+  }
+  const refuseEnv = async (env, re, label) => { const w2 = world({ env }); w2.d.raw.prepare("INSERT INTO clients (id, name, language) VALUES (?, 'Test Client', 'en')").run(TESTC); const r = await start(w2, DEV, TESTC, { login_config: "social" }); ok(r.status === 403 && re.test(r.text) && states(w2) === 0, "test start refused (" + label + "): 403, says why, no state written"); };
+  await refuseEnv(ENV_OK, /client app settings .* not both set/, "the client app is not configured on the Worker");
+  await refuseEnv(Object.assign({}, CLIENT_ENV, { SOCIAL_CLIENT_META_APP_ID: "1239120982113975" }), /not Apex Lead Sync 2636167286809966/, "the client app is another app");
+  await refuseEnv(Object.assign({}, CLIENT_ENV, { META_APP_ID: "5555555555" }), /differs from the client app/, "the Lead Sync sign-in app differs from the client app");
+  await refuseEnv(Object.assign({}, CLIENT_ENV, { SOCIAL_CLIENT_META_LOGIN_CONFIG_ID: "" }), /SOCIAL_CLIENT_META_LOGIN_CONFIG_ID is not set/, "no client configuration id");
+  ok(!seen.some((t) => t.includes(CLIENT_SECRET)) && !logged.join("\n").includes(CLIENT_SECRET), "test start: the client app secret is in no answer and no log");
+  // the callback is the same as before: a state made by the staff start is used exactly like any other, and the callback never reads a configuration id
+  user = DEV;
+  const started = await start(w, DEV, TESTC, { login_config: "social" });
+  const state = new URL(started.data.url).searchParams.get("state");
+  const back = await read(await w.F.handleGetMetaCallback(get("/api/meta/callback?code=" + CODE + "&state=" + state), w.env));
+  ok(back.status >= 300 && back.status < 400 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections WHERE client_id = ?", TESTC)[0].c === 1, "test start: the callback stores the token for the test client exactly as before");
+  ok(!/config_id|config/.test(w.F.handleGetMetaCallback.toString().replace(/\/\/.*$/gm, "").replace(/META_LOGIN_CONFIG_ID/g, "")), "test start: the callback function never reads a configuration id (no change needed there)");
+  user = OWNER;
 }
 
 console.error = realErr;

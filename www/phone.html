@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt" class="portal-ui">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1a1a1d">
+  <title data-title-pt="Apex Telefone" data-title-en="Apex Phone">Apex Telefone</title>
+  <script src="native-bridge.js?v=1"></script>
+  <script src="datetime.js?v=1"></script>
+  <link rel="icon" type="image/png" href="icons/favicon.png?v=1">
+  <link rel="stylesheet" href="fonts.css?v=1">
+  <link rel="stylesheet" href="bs.css?v=1">
+  <link rel="stylesheet" href="portal-ui.css?v=1">
+  <link rel="stylesheet" href="lead-views.css?v=1">
+  <link rel="stylesheet" href="phone.css?v=1">
+</head>
+<body class="lang-pt">
+  <!-- Copies the Today view of the pipeline (lead-views.js / lead-views.css): a title, chips, and white boxes of rows.
+       The screens are opened from the Phone group of the client portal's dock (portal.html frames this page, the same way it frames the social screens).
+       This page draws no tabs, pills or tab bar of its own. -->
+  <main class="ph-wrap" id="phMain">
+    <div class="ph-head">
+      <img class="ph-logo" src="assets/apex-logo-plain.png" alt="Apex">
+      <h1 class="ph-title" id="phTitle"></h1>
+    </div>
+
+    <div id="phLoading" class="content-card lv-empty"><p><span class="show-pt">Carregando...</span><span class="show-en">Loading...</span></p></div>
+
+    <section id="phAddonOff" hidden>
+      <div class="content-card lv-empty">
+        <p class="lv-empty-title"><span class="show-pt">Adicionar atendimento por telefone</span><span class="show-en">Add phone answering</span></p>
+        <p><span class="show-pt">Peça ao Apex para ativar</span><span class="show-en">Ask Apex to turn this on</span></p>
+      </div>
+    </section>
+
+    <section id="phCalls" hidden>
+      <input type="search" id="phSearch" class="ph-search" autocomplete="off" maxlength="40">
+      <div class="lv-tabs" id="phChips" role="group"></div>
+      <div id="phList"></div>
+      <div id="phMoreBox" class="ph-more" hidden><button type="button" class="lv-more" id="phMore"></button></div>
+    </section>
+
+    <section id="phSettings" class="ph-settings" hidden></section>
+  </main>
+
+  <div class="ph-sheet" id="phSheet" role="dialog" aria-modal="true" aria-labelledby="phSheetTitle" hidden>
+    <div class="ph-sheet-card" id="phSheetCard"></div>
+  </div>
+
+  <script src="phone-logic.js?v=1"></script>
+  <script src="phone.js?v=1"></script>
+</body>
+</html>

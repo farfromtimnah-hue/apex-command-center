@@ -1021,7 +1021,8 @@ function gmCardSendRender() {
 var gmMetaStatus = null;      // last GET gm/meta/status
 var gmMetaLoading = false;
 var gmMetaBusy = false;
-var gmMetaNotice = "";        // "failed" | "nopages" | "" : how the sign-in came back
+var gmMetaNotice = "";        // "failed" | "nopages" | a reason word of GM_META_REASONS | "" : how the sign-in came back
+var gmMetaDiag = [];          // what each Facebook call answered: [{ step, h, m, n }] (numbers only)
 var gmMetaFocus = false;      // Settings is opening to show the card
 var gmMetaAwaiting = false;   // the sign-in was opened outside the app
 var gmMetaReturnDone = false;
@@ -1055,39 +1056,120 @@ function gmConnectFinishTake(kind) {
   } catch (e2) {}
   return code;
 }
-// Posts the code. done(word): the Worker's result word, or "failed".
+// Posts the code. done(word, diag): the Worker's result word, or "failed". A refusal may carry its own reason word and
+// the numbers of what failed (letters and digits only), which are passed on as they come.
 function gmConnectFinish(kind, done) {
   var code = gmConnectFinishTake(kind);
   if (!code) { return false; }
   gmApi(kind + "/finish", { method: "POST", body: { code: code } })
     .then(function(d) { done(d && d.result ? String(d.result) : "failed"); })
-    .catch(function(e) { console.error(kind + " finish: " + e.message); done("failed"); });
+    .catch(function(e) {
+      console.error(kind + " finish: " + e.message);
+      var why = e && e.data && /^[a-z]{1,20}$/.test(String(e.data.reason || "")) ? String(e.data.reason) : "failed";
+      // no numbers from the Worker (no answer, a sign-in problem): the finish call's own HTTP status is shown
+      var nums = e && e.data && typeof e.data.diag === "string" ? e.data.diag : "";
+      if (!nums && kind === "meta") { nums = "fin-" + (Number(e && e.status) || 0) + "-x-0"; }
+      done(why, nums);
+    });
   return true;
 }
 function gmConnectFinishingHtml(pt, en) {
   return '<p class="muted">' + escHtml(gmT(pt, en)) + '</p></div>';
 }
 
-// Read once: how the Facebook sign-in came back (?meta=...). The word is
-// taken out of the address so a reload does not repeat the message.
+// Why a Facebook sign-in did not connect. Each reason word has its own plain sentence: [Portuguese, English].
+var GM_META_REASONS = {
+  failed: ["O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed."],
+  declined: ["O login do Facebook foi cancelado ou recusado. Nada mudou.", "The Facebook sign-in was cancelled or refused. Nothing changed."],
+  failedstate: ["Este link de login j\u00e1 foi usado ou expirou. Nada mudou. Toque em Tentar de novo.", "This sign-in link was already used or has expired. Nothing changed. Press Try again."],
+  failedsetup: ["A conex\u00e3o com o Facebook ainda n\u00e3o est\u00e1 pronta no servidor. Nada mudou.", "The Facebook connection is not ready on the server yet. Nothing changed."],
+  failedtoken: ["O Facebook n\u00e3o deu acesso ao Apex (a troca do c\u00f3digo falhou). Nada mudou.", "Facebook did not give Apex access (the code exchange failed). Nothing changed."],
+  failedaccounts: ["O Facebook n\u00e3o conseguiu listar as suas P\u00e1ginas. Nada mudou.", "Facebook could not list your Pages. Nothing changed."],
+  failedbusinesses: ["O Facebook n\u00e3o conseguiu listar as suas empresas, e nenhuma P\u00e1gina foi encontrada. Nada mudou.", "Facebook could not list your businesses, and no Page was found. Nothing changed."],
+  failedowned: ["O Facebook n\u00e3o conseguiu listar as P\u00e1ginas da sua empresa, e nenhuma P\u00e1gina foi encontrada. Nada mudou.", "Facebook could not list the Pages your business owns, and no Page was found. Nothing changed."],
+  failedclient: ["O Facebook n\u00e3o conseguiu listar as P\u00e1ginas compartilhadas com a sua empresa, e nenhuma P\u00e1gina foi encontrada. Nada mudou.", "Facebook could not list the Pages shared with your business, and no Page was found. Nothing changed."],
+  failedpagetoken: ["O Facebook n\u00e3o deu ao Apex a chave de acesso da P\u00e1gina. Nada mudou.", "Facebook did not give Apex the access key of the Page. Nothing changed."],
+  faileddebug: ["O Facebook n\u00e3o disse quais P\u00e1ginas voc\u00ea escolheu, e nenhuma P\u00e1gina foi encontrada. Nada mudou.", "Facebook did not say which Pages you picked, and no Page was found. Nothing changed."],
+  nopagetoken: ["O Facebook listou P\u00e1ginas, mas n\u00e3o deu a chave de acesso de nenhuma. Nada mudou.", "Facebook listed Pages but gave no access key for any of them. Nothing changed."],
+  emptylist: ["O Facebook n\u00e3o liberou nenhuma P\u00e1gina. Nada mudou. Entre de novo e escolha a P\u00e1gina da sua empresa.", "Facebook did not share any Page. Nothing changed. Sign in again and choose your business Page."],
+  nocode: ["O Facebook voltou sem c\u00f3digo de acesso. Nada mudou.", "Facebook came back without an access code. Nothing changed."],
+  failedpages: ["O Apex n\u00e3o conseguiu ler as P\u00e1ginas no Facebook. Nada mudou.", "Apex could not read the Pages at Facebook. Nothing changed."],
+  failedstore: ["O Apex n\u00e3o conseguiu salvar a conex\u00e3o. Nada mudou.", "Apex could not save the connection. Nothing changed."]
+};
+// The Facebook calls, by step word: [Portuguese, English, true when the number is a count only (no HTTP status)].
+var GM_META_STEPS = {
+  exch: ["troca do c\u00f3digo de acesso", "access code exchange"],
+  me: ["quem entrou (/me)", "who signed in (/me)"],
+  meb: ["empresa do login (/me)", "business of the sign-in (/me)"],
+  acc: ["lista de P\u00e1ginas (/me/accounts)", "Pages list (/me/accounts)"],
+  biz: ["lista de empresas (/me/businesses)", "businesses list (/me/businesses)"],
+  own: ["P\u00e1ginas da empresa (owned_pages)", "Pages the business owns (owned_pages)"],
+  cli: ["P\u00e1ginas compartilhadas com a empresa (client_pages)", "Pages shared with the business (client_pages)"],
+  dbg: ["P\u00e1ginas escolhidas (debug_token)", "Pages you picked (debug_token)"],
+  ptok: ["chave de acesso da P\u00e1gina", "Page access key lookup"],
+  unus: ["P\u00e1ginas listadas sem chave de acesso", "Pages listed without an access key", true],
+  hold: ["P\u00e1ginas a salvar", "Pages to save", true],
+  fin: ["confirmar a conex\u00e3o no Apex (finish)", "confirming the connection at Apex (finish)"],
+  other: ["outra chamada", "another call"],
+  more: ["chamadas a mais", "more calls", true]
+};
+// "acc-200-x-0.own-400-100-0" -> [{ step, h, m, n }]. Only known steps and numbers are kept; anything else is dropped.
+function gmMetaDiagParse(text) {
+  var out = [];
+  String(text || "").split(".").slice(0, 17).forEach(function(part) {
+    var m = /^([a-z]{2,5})-(\d{1,3})-(\d{1,9}|x)-(\d{1,5})$/.exec(part);
+    if (m && gmMetaHas(GM_META_STEPS, m[1])) { out.push({ step: m[1], h: Number(m[2]), m: m[3] === "x" ? null : Number(m[3]), n: Number(m[4]) }); }
+  });
+  return out;
+}
+// Own keys only: a word in an address such as "constructor" is never a reason.
+function gmMetaHas(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+// One call as a short sentence, in the screen's language.
+function gmMetaDiagLine(c) {
+  var st = GM_META_STEPS[c.step];
+  var name = gmT(st[0], st[1]);
+  if (st[2]) { return name + ": " + c.n; }
+  var items = c.n + " " + (c.n === 1 ? "item" : gmT("itens", "items"));
+  if (c.h === 0) { return name + ": " + gmT("o Facebook n\u00e3o respondeu", "Facebook did not answer") + ", " + items; }
+  return name + ": HTTP " + c.h + (c.m === null ? "" : ", " + gmT("c\u00f3digo do Facebook ", "Facebook code ") + c.m) + ", " + items;
+}
+function gmMetaNoticeHtml() {
+  var r = gmMetaHas(GM_META_REASONS, gmMetaNotice) ? GM_META_REASONS[gmMetaNotice] : null;
+  if (!r && gmMetaNotice !== "nopages") { return ""; }
+  var text = r ? gmT(r[0], r[1]) : gmT(
+    "O Facebook n\u00e3o liberou nenhuma P\u00e1gina. Nada mudou. Entre de novo e escolha a P\u00e1gina da sua empresa.",
+    "Facebook did not share any Page. Nothing changed. Sign in again and choose your business Page.");
+  var h = '<p class="u-m-0-0-10px gm-warn">' + escHtml(text) + '</p>';
+  if (gmMetaDiag.length) {
+    h += '<p class="u-m-0-0-10px muted">' + escHtml(gmT("O que o Facebook respondeu: ", "What Facebook answered: ") + gmMetaDiag.map(gmMetaDiagLine).join("; ") + ".") + '</p>';
+  }
+  return h;
+}
+
+// Read once: how the Facebook sign-in came back (?meta=...&mdiag=...). Both are taken out of the address so a reload
+// does not repeat the message.
 function gmMetaReturnRead() {
   if (gmMetaReturnDone) { return; }
   gmMetaReturnDone = true;
   var m = /[?&]meta=([a-z]+)/.exec(window.location.search || "");
   if (!m) { return; }
+  var dg = /[?&]mdiag=([A-Za-z0-9.\-]{0,400})/.exec(window.location.search || "");
   gmEstimatesSection = "settings";
   gmMetaFocus = true;
   gmMetaStatus = null;
-  gmMetaNotice = (m[1] === "failed" || m[1] === "nopages") ? m[1] : "";
+  gmMetaNotice = (m[1] === "failed" || m[1] === "nopages" || gmMetaHas(GM_META_REASONS, m[1])) ? m[1] : "";
+  gmMetaDiag = gmMetaDiagParse(dg ? dg[1] : "");
   if (m[1] === "finish") {
-    gmMetaFinishing = gmConnectFinish("meta", function(word) {
+    gmMetaFinishing = gmConnectFinish("meta", function(word, diag) {
       gmMetaFinishing = false; gmMetaStatus = null; gmMetaFocus = true;
-      gmMetaNotice = word === "failed" ? "failed" : "";
+      gmMetaNotice = gmMetaHas(GM_META_REASONS, word) ? word : "";
+      gmMetaDiag = gmMetaDiagParse(diag);
       gmRenderEstimatesTab();
     });
   }
   try {
-    var rest = (window.location.search || "").replace(/([?&])meta=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; });
+    var rest = (window.location.search || "").replace(/([?&])meta=[a-z]+(&|$)/, function(all, a, b) { return b ? a : ""; })
+      .replace(/([?&])mdiag=[A-Za-z0-9.\-]*(&|$)/, function(all, a, b) { return b ? a : ""; });
     window.history.replaceState(null, "", window.location.pathname + rest + window.location.hash);
   } catch (e) {}
 }
@@ -1142,14 +1224,8 @@ function gmMetaCardHtml() {
     return h + '<p class="muted">' + escHtml(gmT("Ainda n\u00e3o dispon\u00edvel.", "Not available yet.")) + '</p></div>';
   }
   var tryAgain = '<button type="button" class="gm-btn-primary" onclick="gmMetaConnect(this)">' + escHtml(gmT("Tentar de novo", "Try again")) + '</button>';
-  if (gmMetaNotice === "failed") {
-    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.")) + '</p>';
-    if (!st.connected) { return h + tryAgain + '</div>'; }
-  }
-  if (gmMetaNotice === "nopages") {
-    h += '<p class="u-m-0-0-10px gm-warn">' + escHtml(gmT(
-      "O Facebook n\u00e3o liberou nenhuma P\u00e1gina. Nada mudou. Entre de novo e escolha a P\u00e1gina da sua empresa.",
-      "Facebook did not share any Page. Nothing changed. Sign in again and choose your business Page.")) + '</p>';
+  if (gmMetaNoticeHtml()) {
+    h += gmMetaNoticeHtml();
     if (!st.connected) { return h + tryAgain + '</div>'; }
   }
   if (!st.connected) {

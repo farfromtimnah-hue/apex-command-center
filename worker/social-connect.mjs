@@ -261,18 +261,20 @@ const logCalls = (what, calls) => console.log("social connect " + what + ": " + 
 // Reads one list edge of Meta with paging. Every call is written into `calls`. Returns the raw items seen (count kept in the note).
 async function listEdge(g, token, path, params, calls, label, maxPages) {
     const items = [];
-    let after = null, status = "ok", last = null;
+    let after = null, status = "ok", last = null, httpOk = 200;
     for (let i = 0; i < (maxPages || 3); i++) {
         const q = Object.assign({}, params);
         if (after) { q.after = after; }
         const r = await metaGraph(g, token, "GET", path, q);
         if (!r.ok) { status = r; last = r; break; }
+        httpOk = r.status || 200;
         for (const x of (Array.isArray(r.data.data) ? r.data.data : [])) { items.push(x); }
         const paging = r.data.paging;
         after = paging && paging.next && paging.cursors && typeof paging.cursors.after === "string" ? paging.cursors.after : null;
         if (!after) { break; }
     }
-    const note = status === "ok" ? { c: label, n: items.length, s: "ok" } : { c: label, n: items.length, s: failWord(last) };
+    // h and m are the HTTP status and the Meta error code as numbers (0 = Meta was not reached, null = no code): counts and codes only.
+    const note = status === "ok" ? { c: label, n: items.length, s: "ok", h: httpOk, m: null } : { c: label, n: items.length, s: failWord(last), h: last.status || 0, m: last.code === undefined ? null : last.code };
     if (after) { note.x = "more pages existed and were not read (stopped after " + (maxPages || 3) + " pages of results)"; }
     calls.push(note);
     return { items, ok: status === "ok" };
@@ -298,7 +300,7 @@ async function selectedTargets(g, token, calls) {
             }
         }
     }
-    calls.push({ c: "debug_token", n: scopes, s: r.ok ? "ok" : failWord(r) });
+    calls.push({ c: "debug_token", n: scopes, s: r.ok ? "ok" : failWord(r), h: r.ok ? (r.status || 200) : (r.status || 0), m: r.ok || r.code === undefined ? null : r.code });
     return { businesses: Array.from(biz).slice(0, 20), pages: Array.from(pg).slice(0, 50) };
 }
 
@@ -306,7 +308,14 @@ async function selectedTargets(g, token, calls) {
 // are not always in it), the person's businesses are read and each one's owned_pages and client_pages (deduped by Page id).
 // A Page without a token in the list gets one more try: GET /{page-id}?fields=access_token with the person's token.
 // Returns { pages, diag } where diag is counts and ids only, for the screen and the log.
-export async function collectPages(g, token, granted) {
+// opts (all optional; with none the behavior is exactly what the Social Connect always did):
+//   fields       the Page fields to ask for (the Lead Sync asks for its own list and never for Instagram)
+//   maxPages     result pages read per list (default 3)
+//   maxUsable    most Pages kept (default MAX_PAGES)
+//   lookupMissing  also try the Page token lookup for a Page that /me/accounts listed without a token
+export async function collectPages(g, token, granted, opts) {
+    const o = opts || {};
+    const usableCap = o.maxUsable || MAX_PAGES;
     const calls = [];
     const pages = [];
     const seen = new Set();
@@ -315,25 +324,27 @@ export async function collectPages(g, token, granted) {
         if (!p || !DIGITS.test(String(p.id))) { skipped.bad_id++; return false; }
         if (seen.has(String(p.id))) { skipped.duplicate++; return false; }
         if (typeof p.access_token !== "string" || !p.access_token) { skipped.no_token++; return false; }
-        if (pages.length >= MAX_PAGES) { skipped.over_cap++; return false; }
+        if (pages.length >= usableCap) { skipped.over_cap++; return false; }
         seen.add(String(p.id)); pages.push(toPage(p)); return true;
     };
-    const FIELDS = "id,name,access_token,tasks,instagram_business_account{id,username}";
-    const acc = await listEdge(g, token, "/me/accounts", { fields: FIELDS, limit: 100 }, calls, "me/accounts");
-    for (const p of acc.items) { add(p); }
+    const FIELDS = o.fields || "id,name,access_token,tasks,instagram_business_account{id,username}";
+    const acc = await listEdge(g, token, "/me/accounts", { fields: FIELDS, limit: 100 }, calls, "me/accounts", o.maxPages);
+    const noToken = [];      // Pages listed with a good id but no token
+    for (const p of acc.items) {
+        if (!add(p) && o.lookupMissing && p && DIGITS.test(String(p.id)) && !seen.has(String(p.id)) && !(typeof p.access_token === "string" && p.access_token)) { noToken.push(p); }
+    }
     if (acc.items.length !== pages.length) { const n = calls[calls.length - 1]; n.x = ((n.x ? n.x + "; " : "") + (acc.items.length - pages.length) + " of them unusable (no token " + skipped.no_token + ", bad id " + skipped.bad_id + ", over the " + MAX_PAGES + " cap " + skipped.over_cap + ", duplicate " + skipped.duplicate + ")"); }
     const sel = await selectedTargets(g, token, calls);
-    const noToken = [];      // Pages listed with a good id but no token
     let viaBusiness = 0;
     if (pages.length === 0) {
-        const biz = await listEdge(g, token, "/me/businesses", { fields: "id,name", limit: 100 }, calls, "me/businesses");
+        const biz = await listEdge(g, token, "/me/businesses", { fields: "id,name", limit: 100 }, calls, "me/businesses", o.maxPages);
         const ids = [];
         for (const b of biz.items) { if (b && DIGITS.test(String(b.id)) && !ids.includes(String(b.id))) { ids.push(String(b.id)); } }
         for (const id of sel.businesses) { if (!ids.includes(id)) { ids.push(id); } }
         for (const id of ids.slice(0, 20)) {
             for (const edge of ["owned_pages", "client_pages"]) {
-                const fields = edge === "client_pages" ? "id,name,access_token,tasks,instagram_business_account{id,username}" : FIELDS;
-                const got = await listEdge(g, token, "/" + id + "/" + edge, { fields, limit: 100 }, calls, "business " + id + "/" + edge);
+                const fields = o.fields || (edge === "client_pages" ? "id,name,access_token,tasks,instagram_business_account{id,username}" : FIELDS);
+                const got = await listEdge(g, token, "/" + id + "/" + edge, { fields, limit: 100 }, calls, "business " + id + "/" + edge, o.maxPages);
                 for (const p of got.items) {
                     if (!p || !DIGITS.test(String(p.id))) { continue; }
                     if (sel.pages.length && !sel.pages.includes(String(p.id))) { continue; }   // only the Pages she selected
@@ -342,11 +353,16 @@ export async function collectPages(g, token, granted) {
                 }
             }
         }
-        for (const p of noToken.slice(0, MAX_PAGES)) {
-            if (seen.has(String(p.id)) || pages.length >= MAX_PAGES) { continue; }
-            const t = await metaGraph(g, token, "GET", "/" + String(p.id), { fields: "access_token" });
-            calls.push({ c: "page " + String(p.id) + " Page token lookup", n: t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token ? 1 : 0, s: t.ok ? "ok" : failWord(t) });
-            if (t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token) { add(Object.assign({}, p, { access_token: t.data.access_token })); viaBusiness++; }
+    }
+    // A Page listed without a token gets one more try: GET /{page-id}?fields=access_token with the person's token.
+    const tried = new Set();
+    for (const p of noToken.slice(0, MAX_PAGES)) {
+        if (seen.has(String(p.id)) || tried.has(String(p.id)) || pages.length >= usableCap) { continue; }
+        tried.add(String(p.id));
+        const t = await metaGraph(g, token, "GET", "/" + String(p.id), { fields: "access_token" });
+        calls.push({ c: "page " + String(p.id) + " Page token lookup", n: t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token ? 1 : 0, s: t.ok ? "ok" : failWord(t), h: t.ok ? (t.status || 200) : (t.status || 0), m: t.ok || t.code === undefined ? null : t.code });
+        if (t.ok && t.data && typeof t.data.access_token === "string" && t.data.access_token) {
+            if (add(Object.assign({}, p, { access_token: t.data.access_token }))) { viaBusiness++; if (o.lookupMissing && skipped.no_token > 0) { skipped.no_token--; } }
         }
     }
     const diag = { calls, granted: (granted || []).slice(0, 80), selected_businesses: sel.businesses, selected_pages: sel.pages, count: pages.length, via_business: viaBusiness,

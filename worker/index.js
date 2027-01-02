@@ -20,7 +20,7 @@ import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
 import { handleBsSocialInboxPlus } from "./social-inbox-redesign.mjs";
 import { handleBsMetaCalls } from "./social-meta-calls-routes.mjs";
-import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
+import { handlePortalSocialConnect, socialMetaCallback, collectPages, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { isSocialClientBusiness } from "./social-business.mjs";
 import { handlePortalSocialYoutube, eraseYoutubeBusiness as socialYoutubeErase, youtubeClientReady as socialYoutubeClientReady, youtubeClientCallback as socialYoutubeClientCallback, youtubePendingCleanup as socialYoutubePendingCleanup, youtubeReleaseLeftovers as socialYoutubeRelease } from "./social-youtube-connect.mjs";
@@ -55608,12 +55608,74 @@ async function connectFinishCode(request) {
     return String((body && body.code) || "");
 }
 
-function metaBack(result) {
+function metaBack(result, calls) {
+    // The optional mdiag is what Meta answered, as counts and codes only (see metaDiagCompact): never a token, a code or Meta's own text.
+    var diag = calls && calls.length ? "&mdiag=" + encodeURIComponent(metaDiagCompact(calls)) : "";
     return new Response(null, { status: 302, headers: {
-        "Location": META.portal_return + "&meta=" + encodeURIComponent(result),
+        "Location": META.portal_return + "&meta=" + encodeURIComponent(result) + diag,
         "Cache-Control": "no-store",
         "Referrer-Policy": "no-referrer"
     } });
+}
+
+// ---------------------------------------------------------------------------
+// What each Meta call answered in the Facebook sign-in return, as numbers only:
+// { step, h: HTTP status (0 = Meta was not reached), m: Meta error code or null, n: items returned }.
+// Steps: exch code exchange, me who signed in, meb business id, acc /me/accounts, biz /me/businesses,
+// own owned_pages, cli client_pages, dbg debug_token, ptok Page token lookup,
+// unus Pages listed but unusable (no token), hold saving the connection.
+// ---------------------------------------------------------------------------
+function metaCallOf(step, h, m, n) {
+    var code = m === null || m === undefined || m === "" || isNaN(Number(m)) ? null : Number(m);
+    return { step: String(step), h: Number(h) || 0, m: code, n: Number(n) || 0 };
+}
+
+function metaCallFailed(c) {
+    return !!c && (c.m !== null || c.h < 200 || c.h >= 300);
+}
+
+// The step of a label the shared Pages helper wrote.
+function metaStepOf(label) {
+    var t = String(label || "");
+    if (t === "me/accounts") { return "acc"; }
+    if (t === "me/businesses") { return "biz"; }
+    if (t === "debug_token") { return "dbg"; }
+    if (/\/owned_pages$/.test(t)) { return "own"; }
+    if (/\/client_pages$/.test(t)) { return "cli"; }
+    if (/Page token lookup$/.test(t)) { return "ptok"; }
+    return "other";
+}
+
+// For the address: step-status-code-count, joined with dots, at most 16 (letters, digits, "-" and "." only).
+function metaDiagCompact(calls) {
+    // Failed calls are kept first, so the 16 places never cut off the call that explains the reason.
+    var all = (calls || []).filter(metaCallFailed).concat((calls || []).filter(function(c) { return !metaCallFailed(c); }));
+    var list = all.slice(0, 16).map(function(c) {
+        return String(c.step).replace(/[^a-z]/g, "").slice(0, 5) + "-" + (c.h | 0) + "-" + (c.m === null ? "x" : String(c.m).replace(/[^0-9]/g, "").slice(0, 9)) + "-" + Math.min(c.n | 0, 99999);
+    });
+    if ((calls || []).length > 16) { list.push("more-0-x-" + Math.min((calls.length - 16), 99999)); }
+    return list.join(".");
+}
+
+// For the log: the same numbers in words. Never a token, a code or Meta's text.
+function metaCallsLog(calls) {
+    return (calls || []).map(function(c) {
+        return c.step + ": HTTP " + (c.h | 0) + ", Meta code " + (c.m === null ? "none" : c.m) + ", items " + (c.n | 0);
+    }).join("; ") || "no call was made";
+}
+
+// The reason word for a sign-in that gave no usable Page: the first call that failed, else the honest empty word.
+function metaEmptyReason(calls) {
+    // A refused /me says nothing about the Pages: the numbers show it, the word stays about the Pages.
+    var order = [["acc", "failedaccounts"], ["biz", "failedbusinesses"], ["own", "failedowned"], ["cli", "failedclient"], ["ptok", "failedpagetoken"], ["dbg", "faileddebug"]];
+    // (/me is not in the list: whether it failed, the numbers show it, and /me/accounts is always asked, so a list was answered or its own word is used)
+    for (var i = 0; i < order.length; i++) {
+        for (var j = 0; j < calls.length; j++) {
+            if (calls[j].step === order[i][0] && metaCallFailed(calls[j])) { return order[i][1]; }
+        }
+    }
+    for (var k = 0; k < calls.length; k++) { if (calls[k].step === "unus" && calls[k].n > 0) { return "nopagetoken"; } }
+    return "emptylist";
 }
 
 // Marks the state used and returns its row, or null when it is unknown,
@@ -55760,25 +55822,24 @@ async function metaRemoveConnection(env, clientId) {
     ]);
 }
 
-// Every Page the sign-in granted: [{ id, name, access_token }].
+// Every Page the sign-in granted: { pages: [{ id, name, access_token }], calls }.
+// /me/accounts is read first, exactly as before. When it lists nothing (Pages owned by a business portfolio are not
+// always in it) the same fallback as the Social Connect runs: the person's businesses, then each one's owned_pages and
+// client_pages, with a Page token read for a Page that came without one. The helper is the Social Connect's own
+// (worker/social-connect.mjs collectPages), imported, not copied. UNPROVEN until a real sign in: that Page tokens come
+// back through client_pages and owned_pages for this login.
 async function metaGrantedPages(token, secrets) {
-    var out = [];
-    var seen = {};
-    var data = await metaGraph("GET", "/me/accounts", { fields: META.pages_fields, limit: 100, access_token: token }, secrets);
-    for (var n = 0; n < 10; n++) {
-        ((data && data.data) || []).forEach(function(p) {
-            var pid = p && p.id !== undefined && p.id !== null ? String(p.id) : "";
-            if (!/^\d{1,40}$/.test(pid) || seen[pid]) { return; }
-            seen[pid] = true;
-            if (p.access_token) { secrets.push(String(p.access_token)); }
-            // No Page token in the answer: the business token is tried instead.
-            out.push({ id: pid, name: gmStr(p.name, 200) || pid, access_token: String(p.access_token || token) });
-        });
-        var next = data && data.paging && data.paging.next;
-        if (!next || String(next).indexOf(META.graph_origin + "/") !== 0) { break; }
-        data = await metaFetch("GET", String(next), null, secrets);
-    }
-    return out;
+    var g = { fetch: function(u, i) { return fetch(u, i); } };
+    var col = await collectPages(g, token, [], { fields: META.pages_fields, maxPages: 10, maxUsable: 200, lookupMissing: true });
+    var pages = col.pages.map(function(p) {
+        if (p.t) { secrets.push(String(p.t)); }
+        return { id: String(p.id), name: gmStr(p.name, 200) || String(p.id), access_token: String(p.t) };
+    });
+    var calls = ((col.diag && col.diag.calls) || []).map(function(c) { return metaCallOf(metaStepOf(c.c), c.h, c.m, c.n); });
+    var sk = (col.diag && col.diag.skipped) || {};
+    var unusable = (sk.no_token || 0) + (sk.bad_id || 0) + (sk.over_cap || 0);
+    if (unusable) { calls.push(metaCallOf("unus", 200, null, unusable)); }
+    return { pages: pages, calls: calls };
 }
 
 // GET /api/clients/:id/gm/meta/status   (owner only)
@@ -55866,37 +55927,101 @@ async function metaAfter(request, work) {
 // GET /api/meta/callback?code=...&state=...   (public: the state is the lock)
 // Meta sends the browser here after the sign-in. Everything is read from Meta
 // BEFORE anything is written, so a failure leaves the business as it was.
+//
+// RULE 15: every way back that is not "connected" carries its OWN reason word
+// (letters only) and, when Meta was asked anything, mdiag = what each call
+// answered (HTTP status, Meta error code, items returned: numbers only), and
+// the same numbers go to the log. The Facebook calls of this return, in order:
+//   1 GET /oauth/access_token (code exchange)                  step exch
+//   2 GET /me?fields=id (who signed in)                        step me
+//   3 GET /me?fields=client_business_id (which business)       step meb
+//   4 GET /me/accounts (the Pages)                             step acc
+//   5 GET /debug_token (which Pages were picked)               step dbg
+//   6 GET /me/businesses, then per business /owned_pages and /client_pages
+//     (only when /me/accounts listed nothing)                  steps biz, own, cli
+//   7 GET /{page-id}?fields=access_token (a listed Page with no token) step ptok
 async function handleGetMetaCallback(request, env) {
     var cfg = metaSettings(env);
     var secrets = [cfg.app_secret];
+    var calls = [];
+    var stage = "setup";
     try {
         var url = new URL(request.url);
         var code = String(url.searchParams.get("code") || "");
         if (code) { secrets.push(code); }
-        if (!cfg.ready || !(await metaTablesReady(env))) { return metaBack("failed"); }
+        var tablesOk = cfg.ready ? await metaTablesReady(env) : false;
+        if (!cfg.ready || !tablesOk) {
+            console.error("meta callback refused: the Facebook setup is not ready on the server (app settings ready: " + !!cfg.ready + ", database tables ready: " + !!tablesOk + ")");
+            return metaBack("failedsetup");
+        }
+        stage = "state";
         var st = await metaStateUse(env, String(url.searchParams.get("state") || ""));
-        if (!st || !code || url.searchParams.get("error")) { return metaBack("failed"); }
+        if (!st) {
+            console.error("meta callback refused: the sign-in state is unknown, already used or older than " + META.state_minutes + " minutes");
+            return metaBack("failedstate");
+        }
         var clientId = st.client_id;
+        if (!code || url.searchParams.get("error")) {
+            // Facebook's own short code word only (for example access_denied), nothing else of what it sent.
+            var why = String(url.searchParams.get("error") || (code ? "none" : "no code")).replace(/[^A-Za-z0-9_ -]/g, "").slice(0, 40);
+            console.error("meta callback declined at Facebook: error " + why + ", code " + (code ? "present" : "missing"));
+            return metaBack(url.searchParams.get("error") ? "declined" : "nocode");
+        }
 
+        stage = "exchange";
         var ex = { client_id: cfg.app_id, client_secret: cfg.app_secret, code: code };
         if (META.send_redirect_uri_on_exchange) { ex.redirect_uri = metaRedirectUri(); }
-        var tok = await metaGraph("GET", "/oauth/access_token", ex, secrets);
-        var token = String((tok && tok.access_token) || "");
-        if (!token) { throw new Error("Meta returned no access token"); }
+        var token = "";
+        try {
+            var tok = await metaGraph("GET", "/oauth/access_token", ex, secrets);
+            token = String((tok && tok.access_token) || "");
+            calls.push(metaCallOf("exch", 200, null, token ? 1 : 0));
+        } catch (eX) {
+            calls.push(metaCallOf("exch", eX && eX.metaStatus, eX && eX.metaCode, 0));
+            console.error("meta callback: the code exchange failed (reason failedtoken). " + metaCallsLog(calls));
+            return metaBack("failedtoken", calls);
+        }
+        if (!token) {
+            console.error("meta callback: the code exchange answered but gave no access token (reason failedtoken). " + metaCallsLog(calls));
+            return metaBack("failedtoken", calls);
+        }
         secrets.push(token);
 
         // Who signed in and for which business. Neither is needed to receive
-        // leads, so a refusal on one of them does not stop the connection.
+        // leads, so a refusal on one of them does not stop the connection; both
+        // answers are part of what the screen and the log say if no Page is found.
+        stage = "me";
         var metaUserId = null;
         var metaBusinessId = null;
-        try { var meU = await metaGraph("GET", "/me", { fields: META.me_user_fields, access_token: token }, secrets); if (meU && meU.id) { metaUserId = String(meU.id); } }
-        catch (eU) { console.error("meta /me id failed: " + metaScrub(eU && eU.message, secrets)); }
-        try { var meB = await metaGraph("GET", "/me", { fields: META.me_business_fields, access_token: token }, secrets); if (meB && meB.client_business_id) { metaBusinessId = String(meB.client_business_id); } }
-        catch (eB) { console.error("meta /me business failed: " + metaScrub(eB && eB.message, secrets)); }
+        try {
+            var meU = await metaGraph("GET", "/me", { fields: META.me_user_fields, access_token: token }, secrets);
+            if (meU && meU.id) { metaUserId = String(meU.id); }
+            calls.push(metaCallOf("me", 200, null, metaUserId ? 1 : 0));
+        } catch (eU) {
+            calls.push(metaCallOf("me", eU && eU.metaStatus, eU && eU.metaCode, 0));
+            console.error("meta /me id failed: " + metaCallsLog(calls.slice(-1)));
+        }
+        try {
+            var meB = await metaGraph("GET", "/me", { fields: META.me_business_fields, access_token: token }, secrets);
+            if (meB && meB.client_business_id) { metaBusinessId = String(meB.client_business_id); }
+            calls.push(metaCallOf("meb", 200, null, metaBusinessId ? 1 : 0));
+        } catch (eB) {
+            calls.push(metaCallOf("meb", eB && eB.metaStatus, eB && eB.metaCode, 0));
+            console.error("meta /me business failed: " + metaCallsLog(calls.slice(-1)));
+        }
 
-        var granted = await metaGrantedPages(token, secrets);
-        if (!granted.length) { return metaBack("nopages"); }
+        stage = "pages";
+        var found = await metaGrantedPages(token, secrets);
+        var granted = found.pages;
+        calls = calls.concat(found.calls);
+        if (!granted.length) {
+            var reason = metaEmptyReason(calls);
+            console.error("meta callback: no Page could be listed (reason " + reason + "). " + metaCallsLog(calls));
+            return metaBack(reason, calls);
+        }
+        console.log("meta callback: " + granted.length + " Pages usable. " + metaCallsLog(calls));
 
+        stage = "store";
         var held = { token: token, meta_user_id: metaUserId, meta_business_id: metaBusinessId, granted: granted };
         if (await connectFinishReady(env)) {
             return connectFinishBack(META.portal_return, "meta", await connectFinishHold(env, "meta", clientId, held));
@@ -55905,8 +56030,11 @@ async function handleGetMetaCallback(request, env) {
         var anyOnOld = await metaConnectApply(env, request, clientId, held, st.actor_name || null, st.login_key || null);
         return metaBack(anyOnOld ? "connected" : "pages");
     } catch (e) {
-        console.error("meta callback failed: " + metaScrub(e && e.message, secrets));
-        return metaBack("failed");
+        // The stage says which step was running; the reason word says the same to the person.
+        var word = { setup: "failedstore", state: "failedstore", exchange: "failedtoken", me: "failed", pages: "failedpages", store: "failedstore" }[stage] || "failed";
+        if (stage === "store") { calls.push(metaCallOf("hold", 0, null, (granted && granted.length) || 0)); }
+        console.error("meta callback failed at step " + stage + " (reason " + word + "): " + metaScrub(e && e.message, secrets) + ". " + metaCallsLog(calls));
+        return metaBack(word, calls);
     }
 }
 
@@ -55966,12 +56094,23 @@ async function handlePostGmMetaFinish(id, request, env) {
         var cfg = metaSettings(env);
         if (!cfg.ready || !(await metaTablesReady(env)) || !(await connectFinishReady(env))) { return metaNotAvailable(); }
         var held = await connectFinishTake(env, "meta", id, await connectFinishCode(request));
-        if (!held) { return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 409); }
-        var anyOn = await metaConnectApply(env, request, id, held, actorName(user), String(user.username || user.email || "") || null);
+        if (!held) {
+            console.error("meta finish refused: the one-time code is missing, unknown, expired or not for this business");
+            return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 409, { reason: "failedstate" });
+        }
+        var anyOn = false;
+        try {
+            anyOn = await metaConnectApply(env, request, id, held, actorName(user), String(user.username || user.email || "") || null);
+        } catch (eStore) {
+            // Saving the connection failed. The Pages that were to be saved are counted; nothing else is said or logged of the row.
+            var toSave = ((held && held.granted) || []).length;
+            console.error("meta finish: saving the connection failed (database write, " + toSave + " Pages to save): " + metaScrub(eStore && eStore.message, [held && held.token].concat(((held && held.granted) || []).map(function(g) { return g.access_token; }))));
+            return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 500, { reason: "failedstore", diag: metaDiagCompact([metaCallOf("hold", 0, null, toSave)]) });
+        }
         return jsonOk({ result: anyOn ? "connected" : "pages" });
     } catch (e) {
         console.error("meta finish failed: " + metaScrub(e && e.message));
-        return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 500);
+        return jsonErr2("O Facebook n\u00e3o foi conectado. Nada mudou.", "Facebook was not connected. Nothing changed.", 500, { reason: "failed", diag: "fin-500-x-0" });
     }
 }
 

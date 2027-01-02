@@ -7,7 +7,8 @@
 //   node scripts/test-meta-lead-ads.mjs
 import { readFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
-import { makeDb, build, fnSrc, workerSrc } from "./fixtures/d1-shim.mjs";
+import { makeDb, build, fnSrc, varSrc, workerSrc } from "./fixtures/d1-shim.mjs";
+import { collectPages } from "../worker/social-connect.mjs";
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
@@ -21,7 +22,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "gmLogLeadEvents", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaOwnerGuard", "metaHex", "metaHmac", "metaSafeEqual",
   "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient", "metaRedirectUri", "metaDialogUrl", "metaBack",
-  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaGrantedPages",
+  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaGrantedPages", "metaCallOf", "metaCallFailed", "metaStepOf", "metaDiagCompact", "metaCallsLog", "metaEmptyReason",
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "handlePostGmMetaDisconnect", "metaAfter",
   "handleGetMetaCallback", "handleGetMetaWebhook", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent", "metaLeadAdRead", "metaLeadAdSave",
@@ -90,6 +91,9 @@ function world(opts) {
       return J(params.get("fields") === "id" ? { id: "777001" } : { client_business_id: "888001", id: "777001" });
     }
     if (path === "/me/accounts") { return J({ data: meta.pages }); }
+    // the two calls the Pages fallback also makes: an honest, empty answer
+    if (path === "/me/businesses") { return J({ data: [] }); }
+    if (path === "/debug_token") { return J({ data: { granular_scopes: [] } }); }
     const sub = /^\/(\d+)\/subscribed_apps$/.exec(path);
     if (sub) {
       if (params.get("access_token") !== PAGE_TOKENS[sub[1]]) { return J({ error: { message: "Invalid OAuth access token.", type: "OAuthException", code: 190 } }, 401); }
@@ -111,6 +115,7 @@ function world(opts) {
   const stubs = {
     authenticate: async () => user,
     fetch: fakeFetch,
+    collectPages: collectPages,
     REQUEST_CTX: new WeakMap(),
     gmLeadGeocodeIfNeeded: async () => {}, // address geocoding (Census) is not under test here; no network
     gmGetConfig: async () => ({ cycle_months: ["Outubro", "Novembro"] }),
@@ -347,9 +352,9 @@ async function connectAndSave(w, clientId) {
 
   // cancelled on Facebook
   const cancelled = await read(await w.F.handleGetMetaCallback(get("/api/meta/callback?error=access_denied&error_reason=user_denied&state=" + state), w.env));
-  ok(cancelled.status === 302 && cancelled.location.indexOf("meta=failed") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "a cancelled sign-in comes back as failed and nothing changed");
+  ok(cancelled.status === 302 && cancelled.location.indexOf("meta=declined") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "a cancelled sign-in comes back as declined (its own word) and nothing changed");
   const reuse = await read(await w.F.handleGetMetaCallback(get("/api/meta/callback?code=" + CODE + "&state=" + state), w.env));
-  ok(reuse.location.indexOf("meta=failed") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && !w.meta.calls.some((x) => x.path.indexOf("/oauth/access_token") !== -1), "the state is single-use: a second return with it is refused before Meta is called");
+  ok(reuse.location.indexOf("meta=failedstate") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0 && !w.meta.calls.some((x) => x.path.indexOf("/oauth/access_token") !== -1), "the state is single-use: a second return with it is refused before Meta is called");
 
   // used once successfully, then replayed
   const c = await connect(w);
@@ -432,7 +437,7 @@ async function connectAndSave(w, clientId) {
 
   w.meta.pages = [];
   const none = await connect(w);
-  ok(none.back.location.indexOf("meta=nopages") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "no Page granted: back to the card saying so, nothing stored");
+  ok(none.back.location.indexOf("meta=emptylist") !== -1 && w.d.q("SELECT COUNT(*) AS c FROM gm_meta_connections")[0].c === 0, "no Page granted anywhere: back to the card with the honest emptylist word, nothing stored");
 }
 
 // ── a seller is refused on every owner route
@@ -662,8 +667,8 @@ for (const missing of ["META_APP_ID", "META_APP_SECRET", "META_LOGIN_CONFIG_ID",
 // ── the page: the card and the lead block (cut out of gm.js)
 {
   const page = function (opts) {
-    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml"];
-    const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false; var gmMetaFinishing = false;\n" +
+    const names = ["gmMetaPagesHtml", "gmMetaCardHtml", "gmMetaQuestion", "gmMetaWhen", "gmMetaLeadHtml", "gmMetaNoticeHtml", "gmMetaDiagLine", "gmMetaDiagParse", "gmMetaHas"];
+    const src = "var gmMetaStatus = opts.status; var gmMetaNotice = opts.notice || \"\"; var gmMetaAwaiting = false; var gmMetaLoading = false; var gmMetaFinishing = false; var gmMetaDiag = opts.diag || [];\n" + varSrc("GM_META_REASONS", gmSrc) + "\n" + varSrc("GM_META_STEPS", gmSrc) + "\n" +
       "var GM_META_Q_PT = { state: \"Estado\", zip_code: \"CEP\", post_code: \"CEP\", country: \"Pa\\u00eds\" };\n" +
       "function isEn() { return opts.en !== false; }\nfunction gmT(pt, en) { return isEn() ? en : pt; }\nfunction gmIsSeller() { return !!opts.seller; }\n" +
       "function escHtml(s) { return String(s === null || s === undefined ? \"\" : s).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\").replace(/\"/g, \"&quot;\"); }\n" +

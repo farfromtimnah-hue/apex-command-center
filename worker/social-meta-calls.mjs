@@ -116,9 +116,9 @@ export const PLAN = [
 
 // ---- small helpers ---------------------------------------------------------------------------------------------------
 function parts(ms, zone) {
-    const f = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short" });
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true, timeZoneName: "short" });
     const o = {}; for (const p of f.formatToParts(new Date(ms))) { o[p.type] = p.value; }
-    return { date: o.year + "-" + o.month + "-" + o.day, time: (o.hour === "24" ? "00" : o.hour) + ":" + o.minute + ":" + o.second, zone: o.timeZoneName };
+    return { date: o.year + "-" + o.month + "-" + o.day, time: String((Number(o.hour) % 12) + (String(o.dayPeriod).toUpperCase() === "PM" ? 12 : 0)).padStart(2, "0") + ":" + o.minute + ":" + o.second, zone: o.timeZoneName };
 }
 export function utcText(ms) { const p = parts(ms, "UTC"); return p.date + " " + p.time + " UTC"; }
 export function easternText(ms) { const p = parts(ms, "America/New_York"); return p.date + " " + p.time + " " + p.zone; }

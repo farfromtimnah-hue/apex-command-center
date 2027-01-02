@@ -9,6 +9,7 @@ process.env.TZ = "America/Chicago";
 import { readFileSync, existsSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { makeDb, build, fnSrc, workerSrc } from "./fixtures/d1-shim.mjs";
+import { collectPages } from "../worker/social-connect.mjs";
 
 let fail = 0;
 const ok = (c, m) => { console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) fail++; };
@@ -29,7 +30,7 @@ const FNS = ["jsonOk", "jsonErr", "jsonErr2", "gmActorReplacer", "requireClientA
   "gmLogLeadEvents", "gmInsertLead", "gmLeadKeyFields", "gmPhoneKey", "gmEmailKey", "gmLeadEmailOk", "tzIsValid", "tzParts", "tzPad2", "tzLocalNowStamp", "tzZoneForState", "resolveRequestZone", "gmClientPushTargets", "clientRequestAllowed", "sellerRequestAllowed",
   "metaSettings", "metaTablesReady", "metaNotAvailable", "metaPlain", "metaOwnerGuard", "metaHex", "metaHmac", "metaSafeEqual",
   "metaB64urlToBytes", "metaScrub", "metaFetch", "metaGraph", "metaErrTransient", "metaRedirectUri", "metaDialogUrl", "metaBack",
-  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaGrantedPages",
+  "metaStateUse", "connectFinishReady", "connectFinishHash", "connectFinishHold", "connectFinishTake", "connectFinishBack", "connectFinishCode", "metaConnectApply", "handlePostGmMetaFinish", "metaStatusPayload", "metaSubscribePage", "metaKeepApp", "metaOwnFields", "metaRemoveConnection", "metaGrantedPages", "metaCallOf", "metaCallFailed", "metaStepOf", "metaDiagCompact", "metaCallsLog", "metaEmptyReason",
   "handleGetGmMetaStatus", "handlePostGmMetaConnect", "handlePostGmMetaPages", "metaAfter",
   "handleGetMetaCallback", "metaLeadgenChanges", "metaStoreEvents", "handlePostMetaWebhook",
   "metaProcessMany", "metaRetryStored", "metaFmtPhone", "metaNyStamp", "metaLeadFields", "metaFlagReconnect", "metaProcessEvent",
@@ -116,6 +117,7 @@ function world(opts) {
   const stubs = {
     authenticate: async () => OWNER,
     fetch: fakeFetch,
+    collectPages: collectPages,
     REQUEST_CTX: new WeakMap(),
     gmLeadGeocodeIfNeeded: async () => {},
     gmGetConfig: async () => ({ cycle_months: ["Outubro", "Novembro", "Dezembro"] }),

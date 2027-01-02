@@ -228,7 +228,7 @@ try {
   const first = nodes.socialGrid.innerHTML.split("</article>")[0];
   t("story: what exists, marked by hand, then one sentence", ["views", "added by hand", "after 5 people view it", "&lt;b&gt;x&lt;/b&gt;", "Alice, December 28"].filter((w) => !first.includes(w)), []);
   t("no row of 'not available' on a story", first.includes("not available</dd>"), false);
-  t("the page shows posts, stories and missing words", ["Recent posts", "Reel", "Story", "Reel number 1", "views 90", "not available", "taps forward 4", "Not available yet:", "Meta holds back"].filter((w) => !text.includes(w)), []);
+  t("the page shows posts, stories and missing words", ["Recent posts", "Reel", "Story", "Reel number 1", "views 90", "not available", "taps forward 4", "Not available yet:", "Nothing is broken"].filter((w) => !text.includes(w)), []);
 } catch (e) {
   fails++;
   console.log("FAIL  " + (e && e.stack));

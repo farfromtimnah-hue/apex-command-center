@@ -499,10 +499,13 @@ function escHtml(str) {
         '<div class="sc-track"><i style="width:' + pct + '%"></i></div></div>';
     }
 
+    // True only when the last read went through. After a failed read the card's own state line says what failed, and the friendly
+    // "nothing is broken" notes below are NOT drawn, so a real error is never hidden behind them.
+    function readWentThrough(c) { return c.state !== "failed" && c.state !== "needs_reconnect"; }
     function heldHtml(c) {
       var likes = c.numbers.filter(function (n) { return n.metric === "fan_count"; })[0];
-      if (c.network !== "facebook" || !likes || likes.value === null || likes.value >= 100) { return ""; }
-      return '<p class="sc-note">' + t("Visualizações e engajamento: ainda não disponíveis. Eles também só aparecem depois de 100 curtidas.", "Views and engagement: not available yet. They also show after 100 likes.") + '</p>';
+      if (!readWentThrough(c) || c.network !== "facebook" || !likes || likes.value === null || likes.value >= 100) { return ""; }
+      return '<p class="sc-note" data-minimum-note="facebook">' + t("Os números da Página aparecem quando ela tiver 100 curtidas ou mais. Não há nada errado; é um mínimo do Facebook.", "Page insights appear once your Page has 100 or more likes. Nothing is broken; this is a Facebook minimum.") + '</p>';
     }
 
     // What Meta did not give. Said in words, never shown as zero.
@@ -530,7 +533,10 @@ function escHtml(str) {
       }
       var h = "";
       if (m.refused.length) { h += '<p class="sc-note">' + t("Ainda não disponível: ", "Not available yet: ") + escHtml(words(m.refused)) + '.</p>'; }
-      if (m.held.length) { h += '<p class="sc-note">' + t("O Meta ainda não libera (conta ou publicação pequena): ", "Meta holds back for now (small account or post): ") + escHtml(words(m.held)) + '.</p>'; }
+      if (m.held.length && readWentThrough(c)) {
+        h += '<p class="sc-note" data-minimum-note="held">' + t("O Facebook ou o Instagram só mostra estes depois de um mínimo (100 curtidas ou seguidores). Não há nada errado: ", "Facebook or Instagram shows these only after a minimum (100 likes or followers). Nothing is broken: ") + escHtml(words(m.held)) + '.</p>';
+        if (c.network === "instagram") { h += '<p class="sc-note" data-minimum-note="instagram">' + t("O Instagram só mostra os detalhes dos seguidores a partir de 100 seguidores. Não há nada errado.", "Instagram shows follower details only from 100 followers. Nothing is broken.") + '</p>'; }
+      } else if (m.held.length) { h += '<p class="sc-note">' + t("O Meta ainda não libera (conta ou publicação pequena): ", "Meta holds back for now (small account or post): ") + escHtml(words(m.held)) + '.</p>'; }
       return h;
     }
 

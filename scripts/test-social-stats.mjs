@@ -372,7 +372,7 @@ try {
     t("connected card with numbers and goal", ["Collecting", "64 followers", "31 posts", "To trial reels", "64 of 200", "Refresh now"].filter((w) => !cardText("apex-instagram-pt").includes(w)), []);
     t("a channel with nothing says so and shows no number", [/No numbers yet/.test(cardText("apex-youtube-en")), /<strong>/.test(slice(html(), 'data-channel="apex-youtube-en"', "</article>"))], [true, false]);
     t("YouTube says it is not set up yet and the button is off", [cardText("apex-youtube-en").includes("YouTube is not set up yet. The Google project still has to be made."), /disabled>Connect YouTube</.test(slice(html(), 'data-channel="apex-youtube-en"', "</article>"))], [true, true]);
-    t("hand number is marked and dated", ["41 likes", "added by hand", "December 27", "41 of 100", "show after 100 likes"].filter((w) => !cardText("apex-facebook-pt").includes(w)), []);
+    t("hand number is marked and dated", ["41 likes", "added by hand", "December 27", "41 of 100", "100 or more likes"].filter((w) => !cardText("apex-facebook-pt").includes(w)), []);
     en = false; pc.render();
     t("Portuguese", ["Coletando", "64 seguidores", "Até os reels de teste", "Atualizar agora"].filter((w) => !cardText("apex-instagram-pt").includes(w)), []);
     en = true;

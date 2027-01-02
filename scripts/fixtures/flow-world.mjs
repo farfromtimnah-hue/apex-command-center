@@ -100,6 +100,13 @@ export function loadWorker() {
     }
     src = "var {" + schedWanted.join(", ") + "} = (function () {\n" + parts + "\nreturn {" + schedWanted.join(", ") + "};\n})();\n" + src;
   }
+  // The phone add-on (worker/phone.mjs, no imports): the whole module in its own inner scope, handed to the Worker as PHONE.
+  src = src.replace(/^import \* as PHONE from "\.\/phone\.mjs";$/m, function () {
+    let text = readFileSync(new URL("worker/phone.mjs", root), "utf8");
+    const ex = [...text.matchAll(/^export (?:async function|function|const|let|var|class) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
+    text = text.replace(/^export /gm, "");
+    return "var PHONE = (function () {\n" + text + "\nreturn {" + ex.join(", ") + "};\n})();";
+  });
   // The Meta call ledger routes (worker/social-meta-calls-routes.mjs and the modules it imports): each module in its own inner scope,
   // all inside one outer scope, so no helper name meets a Worker name. Classes are exported too (Stats).
   src = src.replace(/^import \{([^}]*)\} from "\.\/social-meta-calls-routes\.mjs";$/m, function (m, names) {

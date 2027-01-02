@@ -183,9 +183,9 @@ export function makeScrub(secrets) {
 
 // ---- the counts: rebuilt from events (script) or loaded from the stored ledger (Worker) ---------------------------------
 export class Stats {
-    constructor() { this.stats = new Map(); this.found = {}; }
+    constructor() { this.stats = new Map(); this.found = {}; this.tokenMode = "default"; }
     stat(perm) {
-        if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, ncR: 0, ncW: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
+        if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, rOkUser: 0, ncR: 0, ncRU: 0, ncW: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
         return this.stats.get(perm);
     }
     apply(ev) {
@@ -195,10 +195,10 @@ export class Stats {
             s.stepOk[ev.step] = (s.stepOk[ev.step] || 0) + (ev.ok ? 1 : 0);
             if (ev.kind === "read") { s.rMade++; }
             if (ev.kind === "write" && ev.counted) { s.wMade++; }
-            if (ev.ok) { if (ev.counted && ev.kind === "read") { s.rOk++; } if (ev.counted && ev.kind === "write") { s.wOk++; } if (ev.empty) { s.empty++; } }
+            if (ev.ok) { if (ev.counted && ev.kind === "read") { s.rOk++; if (ev.tokenKind === "user") { s.rOkUser++; } } if (ev.counted && ev.kind === "write") { s.wOk++; } if (ev.empty) { s.empty++; } }
             else { s.failed++; s.lastFail = ev; }
         } else if (ev.type === "blocked" && ev.permission) { this.stat(ev.permission).blocked = ev.reason; }
-        else if (ev.type === "scope_missing" && ev.permission) { const s = this.stat(ev.permission); s.ncR = ev.ncR || 0; s.ncW = ev.ncW || 0; }
+        else if (ev.type === "scope_missing" && ev.permission) { const s = this.stat(ev.permission); s.ncR = ev.ncR || 0; s.ncW = ev.ncW || 0; s.ncRU = ev.ncRU || 0; }
         else if (ev.type === "found" && FOUND_KEYS.includes(ev.key)) {
             const ids = Array.isArray(ev.value) ? ev.value : [ev.value];
             if (ids.length && ids.every((v) => typeof v === "string" && ID.test(v))) {
@@ -214,8 +214,13 @@ export class Stats {
 export function required(p) { return { r: p.reads.length ? READS_REQUIRED : 0, w: p.write ? WRITES_REQUIRED : 0 }; }
 // What counts: successful calls minus those made while the token did not hold the permission's scope ("not credited": they stay in the
 // history, never in the totals). An old ledger has no such marks, so its counts are all credited until the scopes are read.
-export function credited(s) { return { r: Math.max(0, s.rOk - (s.ncR || 0)), w: Math.max(0, s.wOk - (s.ncW || 0)) }; }
-export function isDone(led, p) { const s = led.stat(p.permission), q = required(p), c = credited(s); return c.r >= q.r && c.w >= q.w; }
+// In token_mode "user" only reads made with the Lead Sync USER token count toward the reads (the Page token reads stay in the history and
+// in reads_page_token); in the default mode every counted read counts, as before.
+export function credited(s, mode) {
+    const r = mode === "user" ? (s.rOkUser || 0) - (s.ncRU || 0) : s.rOk - (s.ncR || 0);
+    return { r: Math.max(0, r), w: Math.max(0, s.wOk - (s.ncW || 0)) };
+}
+export function isDone(led, p) { const s = led.stat(p.permission), q = required(p), c = credited(s, led.tokenMode); return c.r >= q.r && c.w >= q.w; }
 export function stateOf(led, p) {
     const s = led.stat(p.permission);
     let state = isDone(led, p) ? "DONE" : s.blocked ? "BLOCKED" : s.made ? "PARTIAL" : "NOT STARTED";
@@ -230,7 +235,7 @@ export function remaining(led) {
     let reads = 0, writes = 0, calls = 0;
     for (const p of PLAN) {
         const s = led.stat(p.permission), q = required(p);
-        const c = credited(s), r = Math.max(0, q.r - c.r), w = Math.max(0, q.w - c.w);
+        const c = credited(s, led.tokenMode), r = Math.max(0, q.r - c.r), w = Math.max(0, q.w - c.w);
         reads += r; writes += w; calls += r + w * (p.write && p.write.calls ? p.write.calls : 1);
     }
     return { reads, writes, calls };
@@ -246,7 +251,7 @@ export function table(led) {
         const f = (r, w) => (r ? r + "r" : "") + (r && w ? "+" : "") + (w ? w + "w" : "");
         const state = stateOf(led, p);
         const last = s.last ? shortText(s.last, "UTC") + " UTC | " + shortText(s.last, "America/New_York") + " ET" : "-";
-        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(credited(s).r, credited(s).w).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(34) + state);
+        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(credited(s, led.tokenMode).r, credited(s, led.tokenMode).w).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(34) + state);
         if (s.ncR || s.ncW) { notes.push(p.permission + ": " + (s.ncR || 0) + " reads and " + (s.ncW || 0) + " writes made while the token lacked this scope are NOT CREDITED (kept in the history only)"); }
         if (s.blocked) { notes.push(p.permission + ": " + s.blocked); }
         else if (s.lastFail && !isDone(led, p)) { notes.push(p.permission + ": last failure code " + s.lastFail.errorCode + ", " + s.lastFail.errorMessage); }
@@ -254,6 +259,10 @@ export function table(led) {
     const done = PLAN.filter((p) => isDone(led, p)).length;
     const rem = remaining(led);
     lines.push("", done + " of " + PLAN.length + " permissions at the full count. Only the ledger says so, never the Meta page.");
+    if (led.tokenMode === "user") {
+        const ru = PLAN.reduce((a, p) => a + (led.stat(p.permission).rOkUser || 0), 0), rp = PLAN.reduce((a, p) => a + (led.stat(p.permission).rOk - (led.stat(p.permission).rOkUser || 0)), 0);
+        lines.push("Read mode: USER token. Only reads made with the Lead Sync user token count here (" + ru + " so far); " + rp + " reads made with the Page token are in the history, not in these totals.");
+    }
     lines.push("Still to make: " + rem.reads + " counted reads and " + rem.writes + " writes (" + READS_REQUIRED + " reads and " + WRITES_REQUIRED + " writes are required per permission).");
     for (const n of notes) { lines.push("  " + n.slice(0, 200)); }
     return lines.join("\n");
@@ -264,7 +273,7 @@ export function summaryRows(led) {
     return PLAN.map((p) => {
         const s = led.stat(p.permission), q = required(p), lf = s.lastFail;
         return {
-            permission: p.permission, required_reads: q.r, required_writes: q.w, done_reads: credited(s).r, done_writes: credited(s).w, not_credited_reads: s.ncR || 0, not_credited_writes: s.ncW || 0, calls_made: s.made, failures: s.failed,
+            permission: p.permission, required_reads: q.r, required_writes: q.w, done_reads: credited(s, led.tokenMode).r, done_writes: credited(s, led.tokenMode).w, reads_user_token: Math.max(0, (s.rOkUser || 0) - (s.ncRU || 0)), reads_page_token: Math.max(0, s.rOk - (s.rOkUser || 0)), not_credited_reads: s.ncR || 0, not_credited_writes: s.ncW || 0, calls_made: s.made, failures: s.failed,
             done: isDone(led, p), state: stateOf(led, p), blocked: s.blocked || null,
             last_call_utc: s.last ? utcText(s.last) : null, last_call_eastern: s.last ? easternText(s.last) : null,
             last_failure: lf ? { step: lf.step, method: lf.method, endpoint: lf.endpoint, http_status: lf.httpStatus, meta_code: lf.errorCode, meta_subcode: lf.errorSubcode || null, meta_type: lf.errorType || null, message: lf.errorMessage, fbtrace: lf.fbtrace || null, at_utc: lf.tsUtc, at_eastern: lf.tsEastern } : null
@@ -338,6 +347,8 @@ export async function runPermissions(x) {
     let paused = null;
     // Ids this run has read from Meta (per id kind), so a read already made in this run is never made twice.
     const seen = {};
+    led.tokenMode = x.tokenMode === "user" ? "user" : "default";
+    const readWithUser = led.tokenMode === "user" && !!tokens.user;
     const nowMs = () => (led.now ? led.now() : Date.now());
     const evalRead = (f, r) => {
         const data = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
@@ -380,7 +391,7 @@ export async function runPermissions(x) {
         if (!r.ok) { const st = led.stat(permission); x.err("FAIL " + permission + " [" + step + "] " + method + " " + pth + " -> HTTP " + r.status + " code " + r.code + ": " + scrub(r.message) + " | made " + st.made + ", failed " + st.failed); }
         else if (empty) { x.err("EMPTY " + permission + " [" + step + "] " + method + " " + pth + " answered 0 items (call accepted by Meta, but check the account has content)"); }
         // A Page token read of one of the id lists: remember it (so it is not read twice) and keep its ids in the ledger.
-        if (method === "GET" && tokenKind === "page") {
+        if (method === "GET" && (tokenKind === "page" || tokenKind === "user")) {
             for (const key of Object.keys(FIND)) {
                 const f = FIND[key];
                 if (!f.need.every((n) => targets[n]) || pth !== f.path(targets)) { continue; }
@@ -413,13 +424,14 @@ export async function runPermissions(x) {
         for (const n of f.need) {
             if (!targets[n]) { return { refuse: lead + (n === "igId" ? "step \"" + f.step + "\" was not made: the test client has no connected Instagram account (igId is missing; 0 media read; " + (x.igReason || "no reason given by the connection") + "); connect an Instagram Professional account to the Facebook Page and connect it with the client Connect button" : n + " is missing (0 items read)") }; }
         }
-        if (x.scopes && Array.isArray(x.scopes.page) && !x.scopes.page.includes(f.perm)) {
-            return { refuse: lead + "the read that finds it belongs to " + f.perm + ", which the page token was not granted (" + x.scopes.page.length + " scopes held); no call was made; nothing invented" };
+        const dKind = readWithUser ? "user" : "page";
+        if (x.scopes && Array.isArray(x.scopes[dKind]) && !x.scopes[dKind].includes(f.perm)) {
+            return { refuse: lead + "the read that finds it belongs to " + f.perm + ", which the " + dKind + " token was not granted (" + x.scopes[dKind].length + " scopes held); no call was made; nothing invented" };
         }
         let res = seen[key];
         if (!res) {
             if (x.budget && x.budget.calls < 2) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
-            const r = await doCall(f.perm, "read", "page", tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true, deriveFor: key });
+            const r = await doCall(f.perm, "read", dKind, readWithUser ? tokens.user : tokens.page, { step: f.step, method: "GET", path: f.path(targets), params: f.params(targets), counted: true, deriveFor: key });
             if (x.afterCall) { await x.afterCall("read"); }
             if (r.budget) { return { paused: "paused: this request's call budget is used before " + key + " could be read; run it again to continue from the ledger" }; }
             res = evalRead(f, r);
@@ -444,12 +456,15 @@ export async function runPermissions(x) {
         if (x.only && !x.only.includes(p.permission)) { continue; }
         if (paused) { break; }
         const s = led.stat(p.permission), q = required(p);
-        const tokenKind = p.token === "user" && tokens.user ? "user" : "page";
+        const baseKind = p.token === "user" && tokens.user ? "user" : "page";
+        // token_mode "user": every READ uses the Lead Sync user token; writes keep the token they always used
+        const readKind = readWithUser ? "user" : baseKind;
+        const tokenKind = p.reads.length ? readKind : baseKind;
         // the scope gate: a permission the token of its kind was not granted is never called and never counted (x.scopes = { page, user }, lists of names, or absent)
         const grantedNames = x.scopes && x.scopes[tokenKind];
         if (Array.isArray(grantedNames) && !grantedNames.includes(p.permission)) {
             const why = p.permission + " NOT counted: the " + tokenKind + " token was granted " + grantedNames.length + " scopes (" + (grantedNames.join(", ") || "none") + "); " + p.permission + " is absent; no call was made; reconnect through the login that asks for it";
-            led.add({ type: "scope_missing", permission: p.permission, tokenKind, ncR: s.rOk, ncW: s.wOk, missing: p.permission, granted: grantedNames.length });
+            led.add({ type: "scope_missing", permission: p.permission, tokenKind, ncR: s.rOk, ncRU: s.rOkUser || 0, ncW: s.wOk, missing: p.permission, granted: grantedNames.length });
             led.add({ type: "blocked", permission: p.permission, reason: why }); problems.push(p.permission + ": " + why); x.err("REFUSED " + why); continue;
         }
         if (isDone(led, p)) { continue; }
@@ -460,7 +475,7 @@ export async function runPermissions(x) {
         }
         let thisRun = 0, consecutive = 0, rateHits = 0, stop = null;
         for (const kind of ["read", "write"]) {
-            const need = kind === "read" ? q.r - credited(s).r : q.w - credited(s).w;
+            const need = kind === "read" ? q.r - credited(s, led.tokenMode).r : q.w - credited(s, led.tokenMode).w;
             if (need <= 0) { continue; }
             if (kind === "write" && !x.writesOn) {
                 // no write is made, but the ids the writes will need are found now, so a read only run shows whether they exist
@@ -491,12 +506,17 @@ export async function runPermissions(x) {
             const missing = checkNeeds(p, kind, targets, need);
             if (missing.length) { stop = "targets are missing: " + missing.join(", "); break; }
             const steps = p.reads.filter((st) => !st.optional || st.need.every((k) => targets[k]));
+            const useKind = kind === "read" ? readKind : baseKind;
+            const useToken = useKind === "user" ? tokens.user : tokens.page;
+            if (kind === "write" && x.scopes && Array.isArray(x.scopes[useKind]) && !x.scopes[useKind].includes(p.permission)) {
+                stop = p.permission + " writes NOT made: the " + useKind + " token was granted " + x.scopes[useKind].length + " scopes and " + p.permission + " is absent; no call was made"; break;
+            }
             const api = {
-                last: "",
-                fail: (step, message) => { api.last = step; x.err("FAIL " + p.permission + " [" + step + "] " + scrub(message) + " | made " + led.stat(p.permission).made + ", failed " + (led.stat(p.permission).failed + 1)); led.add({ type: "call", permission: p.permission, kind, counted: true, step, method: "-", endpoint: "-", tokenKind, ok: false, httpStatus: 0, errorCode: null, errorMessage: message }); return { ok: false, status: 0, code: null, message }; },
-                call: async (spec) => { api.last = spec.step; return doCall(p.permission, kind, tokenKind, token, spec); }
+                last: "", lastPath: "",
+                fail: (step, message) => { api.last = step; x.err("FAIL " + p.permission + " [" + step + "] " + scrub(message) + " | made " + led.stat(p.permission).made + ", failed " + (led.stat(p.permission).failed + 1)); led.add({ type: "call", permission: p.permission, kind, counted: true, step, method: "-", endpoint: "-", tokenKind: useKind, ok: false, httpStatus: 0, errorCode: null, errorMessage: message }); return { ok: false, status: 0, code: null, message }; },
+                call: async (spec) => { api.last = spec.step; api.lastPath = spec.path; return doCall(p.permission, kind, useKind, useToken, spec); }
             };
-            while ((kind === "read" ? q.r - credited(s).r : q.w - credited(s).w) > 0) {
+            while ((kind === "read" ? q.r - credited(s, led.tokenMode).r : q.w - credited(s, led.tokenMode).w) > 0) {
                 if (kind === "write" && p.write.window && Number.isFinite(targets[p.write.window + "LastInboundMs"]) && nowMs() - targets[p.write.window + "LastInboundMs"] > WINDOW_MS) {
                     stop = p.permission + " write NOT sent: the last message from that person arrived " + utcText(targets[p.write.window + "LastInboundMs"]) + ", more than 23 hours before now (" + utcText(nowMs()) + "), so the 24 hour window is too close to closing; no call was made; a real person must message again first"; break;
                 }
@@ -526,7 +546,7 @@ export async function runPermissions(x) {
                 }
                 if (kind === "write" && r.status === 0 && /^network:/.test(String(r.message))) { const st = led.stat(p.permission); stop = "a write's outcome is UNKNOWN (step \"" + api.last + "\": " + scrub(r.message).slice(0, 100) + "); it may have been posted. Check the test account by hand before running again; made " + st.made + ", failed " + st.failed; break; }
                 consecutive++;
-                if (!led.stat(p.permission).stepOk[api.last]) { const st = led.stat(p.permission); stop = "step \"" + api.last + "\" failed and has never succeeded (HTTP " + r.status + " code " + r.code + "); stopped so errors are not piled up; made " + st.made + ", failed " + st.failed; break; }
+                if (!led.stat(p.permission).stepOk[api.last]) { const st = led.stat(p.permission); stop = (useKind === "user" && led.tokenMode === "user" ? "token_mode user: step \"" + api.last + "\" GET " + api.lastPath + " -> HTTP " + r.status + ", Meta code " + (r.code === null || r.code === undefined ? "none" : r.code) + ", 0 items returned with the USER token (this edge may not accept a user token); " : "") + "step \"" + api.last + "\" failed and has never succeeded (HTTP " + r.status + " code " + r.code + "); stopped so errors are not piled up; made " + st.made + ", failed " + st.failed; break; }
                 if (consecutive >= 2) { stop = "2 failures in a row (last HTTP " + r.status + " code " + r.code + ")"; break; }
                 if (led.stat(p.permission).failed >= MAX_FAILURES_PER_PERMISSION && !x.moreFailures) { stop = "reached " + MAX_FAILURES_PER_PERMISSION + " failures"; break; }
             }

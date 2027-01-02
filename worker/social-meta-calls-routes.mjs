@@ -55,7 +55,7 @@ class WorkerLedger extends Stats {
         if (!obj) { return l; }
         l.load(obj.stats);
         l.events = Array.isArray(obj.events) ? obj.events : []; l.failures = Array.isArray(obj.failures) ? obj.failures : []; l.runs = Array.isArray(obj.runs) ? obj.runs : [];
-        l.scopes = obj.scopes && typeof obj.scopes === "object" ? obj.scopes : {}; l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
+        l.tokenMode = obj.token_mode === "user" ? "user" : "default"; l.scopes = obj.scopes && typeof obj.scopes === "object" ? obj.scopes : {}; l.found = obj.found && typeof obj.found === "object" ? obj.found : {}; l.lock = obj.lock || null; l.createdAt = obj.created_at_ms || l.createdAt; l.updatedAt = obj.updated_at_ms || l.updatedAt;
         return l;
     }
     add(ev) {
@@ -69,7 +69,7 @@ class WorkerLedger extends Stats {
         this.updatedAt = ts;
     }
     toObject() {
-        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, scopes: this.scopes, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
+        return { v: 1, business: TEST_BUSINESS, created_at_ms: this.createdAt, updated_at_ms: this.updatedAt, updated_utc: utcText(this.updatedAt), lock: this.lock, token_mode: this.tokenMode, scopes: this.scopes, found: this.found, stats: this.dump(), events: this.events, failures: this.failures, runs: this.runs };
     }
 }
 
@@ -132,7 +132,7 @@ const scopesText = (led) => ["page", "user"].map((k) => { const r = led.scopes &
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
-        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: foundView(led), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
+        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, token_mode: led.tokenMode, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: foundView(led), scopes: scopesView(led), summary: summaryRows(led), table: table(led) };
 }
 // Scrub every string while walking the object (never the serialized JSON, which a pattern could break).
 function deepScrub(scrub, v) {
@@ -174,13 +174,14 @@ async function ledgerRoute(request, env, deps, now) {
 }
 
 function parseOptions(body) {
-    const o = { only: undefined, limit: undefined, maxCalls: CALLS_DEFAULT, paceMs: PACE_DEFAULT, writes: body.writes === true, moreFailures: body.allow_more_failures === true };
+    const o = { only: undefined, limit: undefined, maxCalls: CALLS_DEFAULT, paceMs: PACE_DEFAULT, tokenMode: "default", writes: body.writes === true, moreFailures: body.allow_more_failures === true };
     if (body.only !== undefined) {
         if (!Array.isArray(body.only) || !body.only.length || !body.only.every((n) => PLAN.some((p) => p.permission === n))) { return { error: "only must be a list of permission names from the plan" }; }
         o.only = body.only;
     }
     if (body.limit !== undefined) { if (!Number.isInteger(body.limit) || body.limit < 1 || body.limit > 1000) { return { error: "limit must be a whole number from 1 to 1000" }; } o.limit = body.limit; }
     if (body.max_calls !== undefined) { if (!Number.isInteger(body.max_calls) || body.max_calls < 1 || body.max_calls > CALLS_MAX) { return { error: "max_calls must be a whole number from 1 to " + CALLS_MAX }; } o.maxCalls = body.max_calls; }
+    if (body.token_mode !== undefined) { if (body.token_mode !== "user" && body.token_mode !== "page") { return { error: "token_mode must be \"user\" (every read uses the Lead Sync user token) or \"page\" (the default)" }; } o.tokenMode = body.token_mode === "user" ? "user" : "default"; }
     if (body.pace_ms !== undefined) { if (typeof body.pace_ms !== "number" || !(body.pace_ms >= 0) || body.pace_ms > 3000) { return { error: "pace_ms must be a number from 0 to 3000" }; } o.paceMs = body.pace_ms; }
     return { o };
 }
@@ -228,6 +229,8 @@ async function runRoute(request, env, deps, now) {
     if (leadRow && leadRow.token_sealed && !leadRow.needs_reconnect) {
         try { userToken = (await deps.open(env, leadRow.token_sealed)) || ""; if (!userToken) { userNote = "the Lead Sync user token opened to nothing"; } } catch (e) { userNote = "the Lead Sync user token could not be opened (" + kindOf(e) + ")"; }
     } else { userNote = leadRow ? "the Lead Sync connection needs a reconnect" : "the test client has no Lead Sync user token (no lead ads connection)"; }
+    if (o.tokenMode === "user" && !userToken) { return failAnswer(deps, action, 409, "token_mode user", "token_mode user needs the Lead Sync user token and there is none (" + userNote + "); no call was made; reconnect the test client through the Lead Sync sign-in first", { refused: true }); }
+    led.tokenMode = o.tokenMode;
     const appTok = appTokenOf(env);
     const scrub = makeScrub([pageToken, userToken, appTok.ok ? appTok.token : "", appTok.ok ? appTok.secret : ""]);
     led.scrub = scrub;
@@ -324,7 +327,7 @@ async function runRoute(request, env, deps, now) {
             led.scopes[kind] = got; scopes[kind] = got.names;
         }
         if (!setupStop) {
-            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, igReason, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
+            result = await runPermissions({ led, targets: t, tokens: { page: pageToken, user: userToken }, scopes, igReason, tokenMode: o.tokenMode, writesOn, only: o.only, limit: o.limit, moreFailures: o.moreFailures, ctx, scrub, err, pause, sleep,
                 rateStop: true, budget,
                 afterCall: async (kind) => {
                     sinceSave++;

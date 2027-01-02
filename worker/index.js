@@ -71813,13 +71813,15 @@ async function handlePhoneApi(request, env, path, method) {
         var s = await phoneSession(request, env);
         if (s.reply) { return s.reply; }
         var ctx = s.ctx;
+        // A phone table that is missing (migration not applied yet) is a calm state: a read answers 200 with setup_needed, a write 503 with the named message.
+        var calm = function(r) { return PHONE.setupNeededReply(method + " " + path, method, r, function(m) { console.log(m); }); };
         var q = {};
         new URL(request.url).searchParams.forEach(function(v, k) { if (!Object.prototype.hasOwnProperty.call(q, k)) { q[k] = v; } });
         // client_id in a query or a body is never read: the business is the session's.
-        if (path === "/api/phone/settings" && method === "GET") { return phoneReply(await PHONE.apiSettingsGet(ctx), ctx); }
-        if (path === "/api/phone/calls" && method === "GET") { return phoneReply(await PHONE.apiCallsList(ctx, q), ctx); }
+        if (path === "/api/phone/settings" && method === "GET") { return phoneReply(calm(await PHONE.apiSettingsGet(ctx)), ctx); }
+        if (path === "/api/phone/calls" && method === "GET") { return phoneReply(calm(await PHONE.apiCallsList(ctx, q)), ctx); }
         var m = path.match(/^\/api\/phone\/calls\/([A-Za-z0-9_-]{1,64})(?:\/(outcome|spam|not-customer))?$/);
-        if (m && !m[2] && method === "GET") { return phoneReply(await PHONE.apiCallGet(ctx, m[1]), ctx); }
+        if (m && !m[2] && method === "GET") { return phoneReply(calm(await PHONE.apiCallGet(ctx, m[1])), ctx); }
         var body = null;
         if (method === "PUT" || method === "POST") {
             var text = "";
@@ -71828,9 +71830,9 @@ async function handlePhoneApi(request, env, path, method) {
             try { body = text ? JSON.parse(text) : {}; }
             catch (eJson) { return jsonErr(method + " " + path + ": the body is not valid JSON (0 fields read).", 400); }
         }
-        if (path === "/api/phone/settings" && method === "PUT") { return phoneReply(await PHONE.apiSettingsPut(ctx, body), ctx); }
-        if (m && m[2] === "outcome" && method === "POST") { return phoneReply(await PHONE.apiCallOutcome(ctx, m[1], body), ctx); }
-        if (m && (m[2] === "spam" || m[2] === "not-customer") && method === "POST") { return phoneReply(await PHONE.apiCallFlag(ctx, m[1], m[2] === "spam" ? "spam" : "not_customer", body), ctx); }
+        if (path === "/api/phone/settings" && method === "PUT") { return phoneReply(calm(await PHONE.apiSettingsPut(ctx, body)), ctx); }
+        if (m && m[2] === "outcome" && method === "POST") { return phoneReply(calm(await PHONE.apiCallOutcome(ctx, m[1], body)), ctx); }
+        if (m && (m[2] === "spam" || m[2] === "not-customer") && method === "POST") { return phoneReply(calm(await PHONE.apiCallFlag(ctx, m[1], m[2] === "spam" ? "spam" : "not_customer", body)), ctx); }
         return jsonErr(method + " " + path + ": no such phone route (0 items).", 404);
     } catch (e) {
         console.log("phone api failed at " + method + " " + path + ": " + (e && e.message ? e.message : e));

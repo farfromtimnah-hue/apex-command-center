@@ -650,6 +650,52 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   t("OFF the owner routes refuse a business that is not the test client (calls 403 saying 0 calls, settings add-on 0)", [oc.status, oc.body.error.indexOf("0 calls returned") !== -1, os.body.addon_on], [403, true, 0]);
 }
 
+// ================= the migration is not applied yet: every phone route is calm =================
+{
+  const tables = ["phone_numbers", "phone_settings", "phone_user_prefs", "phone_calls", "phone_call_events", "phone_transcripts", "phone_usage", "phone_rate", "phone_blocks", "phone_tool_tokens", "phone_agent_versions"];
+  const bare = () => { const db = mkDb(); tables.forEach((x) => db.raw.exec("DROP TABLE " + x)); return db; };
+  const logs = [];
+  const G = mkGlue(null);
+  const dbm = bare();
+  const envm = { DB: dbm.DB };
+  const api = async (method, path, body) => {
+    state.user = { role: "client", login_role: "client", client_id: T, username: "owner-t" };
+    const init = { method, headers: { "Content-Type": "application/json" } };
+    if (body !== undefined) { init.body = JSON.stringify(body); }
+    const res = await G.handlePhoneApi(new Request("https://w.example" + path, init), envm, path.split("?")[0], method);
+    return { status: res.status, body: await res.json() };
+  };
+  const reads = [["GET", "/api/phone/settings"], ["GET", "/api/phone/calls"], ["GET", "/api/phone/calls/abc"]];
+  for (const [m, path] of reads) {
+    const r = await api(m, path);
+    t("MISSING " + m + " " + path + " answers 200, setup_needed, add-on off, no 5xx", [r.status, r.body.setup_needed, r.body.addon_on], [200, true, 0]);
+    has("MISSING ... and names the route, the table and the migration file", r.body.message, m + " " + path.split("?")[0]);
+    has("MISSING ... table", r.body.message, "table phone_");
+    has("MISSING ... file", r.body.message, "migrations/2026-12-29_phone_section.sql");
+    has("MISSING ... counts", r.body.message, "0 rows returned");
+    has("MISSING ... calm wording", r.body.message, "Phone is not set up yet on this account");
+  }
+  for (const [m, path, body] of [["PUT", "/api/phone/settings", { answering_on: 1 }], ["POST", "/api/phone/calls/abc/outcome", { outcome: "x" }], ["POST", "/api/phone/calls/abc/spam", {}]]) {
+    const r = await api(m, path, body);
+    t("MISSING " + m + " " + path + " is 503 with a named message (never 500)", [r.status, (r.body.error || "").indexOf("Phone is not set up yet on this account") !== -1, (r.body.error || "").indexOf("migrations/2026-12-29_phone_section.sql") !== -1, (r.body.error || "").indexOf("0 rows changed") !== -1], [503, true, true, true]);
+  }
+  const calmUnit = P.setupNeededReply("GET /x", "GET", { status: 500, body: { error: "failed at d1: D1_ERROR: no such table: phone_settings: SQLITE_ERROR" } }, (m) => logs.push(m));
+  t("MISSING the log line names the route, the table and the file, as a state", [calmUnit.status, logs[0].indexOf("phone setup needed:") === 0, logs[0].indexOf("GET /x") !== -1, logs[0].indexOf("phone_settings") !== -1, logs[0].indexOf("2026-12-29_phone_section.sql") !== -1], [200, true, true, true, true]);
+  t("MISSING another failure (not a missing phone table) is still a 500", P.setupNeededReply("GET /x", "GET", { status: 500, body: { error: "no such table: gm_leads" } }).status, 500);
+  // the voice and status routes with voice ON and the tables missing
+  const w = world(); w.env.DB = bare().DB;
+  const v = await w.call(1, MARIA);
+  t("MISSING the voice route answers 200 with the short message and Hangup", [v.status, v.text.indexOf("<Hangup/>") !== -1, v.reason.indexOf("phone d1_number_lookup failed") === 0 || v.reason.indexOf("no such table") !== -1], [200, true, true]);
+  t("MISSING ... and the log says setup needed with the table and the file, not an error", [w.logs.some((l) => l.indexOf("phone setup needed: d1_number_lookup found the table phone_numbers missing") === 0 && l.indexOf("2026-12-29_phone_section.sql") !== -1), w.logs.some((l) => /failed:/.test(l))], [true, false]);
+  const st = await w.status(1, "completed", 5);
+  t("MISSING the status route (signed, voice on) is a calm 200, 0 rows written", [st.status, st.text.indexOf("phone is not set up yet") !== -1, st.text.indexOf("2026-12-29_phone_section.sql") !== -1], [200, true, true]);
+  const off = world(); off.env.DB = bare().DB; delete off.env.PHONE_VOICE_ENABLED;
+  const vo = await off.call(1, MARIA); const so = await off.status(1, "completed", 5);
+  t("MISSING with voice off: voice refuses with no database call, status ignores it", [vo.reason.indexOf("voice_off") === 0, so.text.indexOf("voice is off") !== -1], [true, true]);
+  const rl = []; const ret = await P.retentionJob(bare().DB, NOW, { log: (m) => rl.push(m) });
+  t("MISSING the retention job logs a calm setup line per step, never an error line", [ret.failed.length, rl.filter((l) => l.indexOf("phone setup needed: retention") === 0).length, rl.some((l) => / failed: /.test(l))], [4, 4, false]);
+}
+
 // ================= M. No messages =================
 {
   const src = readFileSync(new URL("../worker/phone.mjs", import.meta.url), "utf8");

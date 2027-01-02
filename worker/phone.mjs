@@ -69,6 +69,25 @@ export function utcHour(d) { return utcDay(d) + " " + p2(d.getUTCHours()); }
 export function utcMonth(d) { return d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1); }
 export function sqlStamp(d) { return utcDay(d) + " " + p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds()); }
 
+// A phone table that is missing means the migration has not been applied yet. That is a known, calm state, not an error: the answer and the log say
+// which route, which table and which file, and no 5xx is sent for a read.
+export const PHONE_MIGRATION_FILE = "migrations/2026-12-29_phone_section.sql";
+export function missingPhoneTable(err) {
+  const m = /no such table: (phone_[a-z_]+)/.exec(String(err && err.message ? err.message : err || ""));
+  return m ? m[1] : "";
+}
+function setupText(route, table, counts) {
+  return "Phone is not set up yet on this account: " + route + " found the table " + table + " missing (" + counts + "). Apply " + PHONE_MIGRATION_FILE + " to turn it on.";
+}
+// Turns the 500 of an owner route into the calm answer when the cause is a missing phone table. Reads: 200 with setup_needed true. Writes: 503 with a named message.
+export function setupNeededReply(label, method, r, log) {
+  const table = r && r.status === 500 && r.body ? missingPhoneTable(r.body.error) : "";
+  if (!table) { return r; }
+  const message = setupText(label, table, method === "GET" ? "0 rows returned" : "0 rows changed");
+  if (log) { log("phone setup needed: " + message); }
+  return method === "GET" ? { status: 200, body: { setup_needed: true, addon_on: 0, calls: [], count: 0, next_cursor: null, message } } : { status: 503, body: { error: message, setup_needed: true } };
+}
+
 export class PhoneStepError extends Error {
   constructor(step, cause) {
     super("phone " + step + " failed: " + shortErr(cause));
@@ -84,8 +103,9 @@ async function runStep(ctx, name, fn) {
     return v;
   } catch (e) {
     const err = new PhoneStepError(name, e);
-    ctx.steps[name] = "failed";
-    ctx.log(err.message);
+    const table = missingPhoneTable(e);
+    ctx.steps[name] = table ? "setup needed" : "failed";
+    ctx.log(table ? "phone setup needed: " + name + " found the table " + table + " missing (0 rows read). Apply " + PHONE_MIGRATION_FILE : err.message);
     throw err;
   }
 }
@@ -489,7 +509,10 @@ export async function handleStatus(request, env, deps) {
   }
   let row = null;
   try { row = await runStep(ctx, "d1_status_lookup", () => ctx.db.prepare("SELECT id, client_id, started_at, ended_at FROM phone_calls WHERE call_sid = ?").bind(String(form.CallSid || "")).first()); }
-  catch (e) { return plainResponse(e.message + " (0 rows updated).", 500); }
+  catch (e) {
+    if (missingPhoneTable(e)) { return plainResponse("Ignored: phone is not set up yet (table " + missingPhoneTable(e) + " missing, 0 rows written). Apply " + PHONE_MIGRATION_FILE + ".", 200); }
+    return plainResponse(e.message + " (0 rows updated).", 500);
+  }
   if (!row) {
     ctx.log("phone status: d1_status_lookup found 0 rows for that CallSid, nothing written");
     return plainResponse("Ignored: d1_status_lookup found 0 rows for that CallSid (0 rows written).", 200);
@@ -504,7 +527,10 @@ export async function handleStatus(request, env, deps) {
       ctx.log("phone status: the call was already closed (0 rows updated), usage not added again");
       return plainResponse("Ignored: the call was already closed (0 rows updated, usage not added again).", 200);
     }
-  } catch (e) { return plainResponse(e.message + " (nothing was closed, 0 usage rows added).", 500); }
+  } catch (e) {
+    if (missingPhoneTable(e)) { return plainResponse("Ignored: phone is not set up yet (table " + missingPhoneTable(e) + " missing, 0 rows written). Apply " + PHONE_MIGRATION_FILE + ".", 200); }
+    return plainResponse(e.message + " (nothing was closed, 0 usage rows added).", 500);
+  }
   ctx.log("phone status: call closed as " + final + ", " + billable + " billable seconds, usage added (3 rows written in one batch)");
   return plainResponse("OK: closed as " + final + ".", 200);
 }
@@ -559,7 +585,11 @@ export async function retentionJob(db, now, deps) {
   const out = { transcripts: 0, events: 0, sound_keys: 0, rate: 0, failed: [] };
   const tryStep = async (name, fn) => {
     try { out[name] = await fn(); }
-    catch (e) { out.failed.push(name); log("phone retention " + name + " failed: " + shortErr(e) + " (0 rows changed)"); }
+    catch (e) {
+      out.failed.push(name);
+      const table = missingPhoneTable(e);
+      log(table ? "phone setup needed: retention " + name + " found the table " + table + " missing (0 rows changed). Apply " + PHONE_MIGRATION_FILE : "phone retention " + name + " failed: " + shortErr(e) + " (0 rows changed)");
+    }
   };
   await tryStep("transcripts", async () => Number(((await db.prepare(
     "DELETE FROM phone_transcripts WHERE call_id IN (SELECT call_id FROM phone_transcripts WHERE expires_at IS NOT NULL AND expires_at < ? LIMIT 50)").bind(stamp).run()).meta || {}).changes || 0));

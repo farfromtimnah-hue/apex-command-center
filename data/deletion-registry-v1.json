@@ -270,6 +270,10 @@
    "action": "none",
    "reason": "Daily visit counts of Apex's own join pages; no visitor and no business data"
   },
+  "site_page_visit_daily": {
+   "action": "none",
+   "reason": "Daily visit counts of Apex's own link, pay, join and affiliate pages; one number per day, channel, page and language; no visitor and no business data"
+  },
   "site_visit_start": {
    "action": "none",
    "reason": "The day visit counting started; no business data"

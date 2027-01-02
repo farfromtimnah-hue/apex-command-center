@@ -14,15 +14,30 @@
 //                  delete it from the list (the runner tells you when it passes).
 //   needs_outside  tests that need a live service, a secret or a database.
 //                  They are not run here.
-import { readdirSync, readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { readdirSync, readFileSync, existsSync, cpSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 
 const dir = new URL("./", import.meta.url);
 const cfg = JSON.parse(readFileSync(new URL("tests-skip.json", dir), "utf8"));
 const only = process.argv[2] || "";
 const names = readdirSync(dir).filter(f => /^test-.*\.mjs$/.test(f) && f.includes(only)).sort();
-const TIMEOUT_MS = 60000;
-const PARALLEL = 6;
+// The slowest tests need about 20 s of CPU on a quiet machine (test-reminder-texts, test-abc-branches); with six running at once
+// or the Mac busy they took 60 s and the old 60 s limit killed them (2026-12-30: "20 of 22 failures were 60 second timeouts").
+// 180 s still catches a test that hangs. TEST_TIMEOUT_MS and TEST_PARALLEL change both for one run.
+const TIMEOUT_MS = Number(process.env.TEST_TIMEOUT_MS) || 180000;
+const PARALLEL = Number(process.env.TEST_PARALLEL) || 6;
+
+// Tests compare the iPhone copies (www/ and ios/App/App/public/) with the root files. Both are generated and gitignored, so
+// a fresh checkout (GitHub, a new worktree) has neither and those tests died with "ENOENT ... www/...". Make them the way
+// `npm run sync` does, only for files that are missing: a copy that exists is never overwritten, so a copy that has drifted still fails its test.
+const rootDir = new URL("../", import.meta.url).pathname;
+if (!existsSync(rootDir + "www")) {
+  const b = spawnSync("sh", [rootDir + "scripts/build-webdir.sh"], { stdio: "inherit" });
+  if (b.status !== 0) { console.log("Could not make www/ (scripts/build-webdir.sh exited " + b.status + "): tests that read the iPhone copies will fail."); }
+}
+if (existsSync(rootDir + "www") && existsSync(rootDir + "ios/App/App")) {
+  cpSync(rootDir + "www", rootDir + "ios/App/App/public", { recursive: true, force: false, errorOnExist: false });
+}
 
 function run(name) {
   return new Promise(resolve => {

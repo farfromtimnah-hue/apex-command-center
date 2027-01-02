@@ -47,6 +47,13 @@ export function loadWorker() {
       });
     return "var {" + names + "} = (function () {\n" + stats + "\nreturn {" + names + "};\n})();";
   });
+  // The business rules the Worker itself imports (worker/index.js: isSocialClientBusiness), folded into their own scope.
+  let bizSeen = 0;
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-business\.mjs";$/m, function (m, names) {
+    bizSeen++;
+    return "var {" + names + "} = (function () {\n" + readFileSync(new URL("worker/social-business.mjs", root), "utf8").replace(/^export /gm, "") + "\nreturn {" + names + "};\n})();";
+  });
+  if (bizSeen !== 1) { throw new Error("loadWorker: expected exactly one import of ./social-business.mjs in worker/index.js, found " + bizSeen); }
   // The social inbox (worker/social-inbox.mjs, social-collab.mjs and social-inbox-routes.mjs, which import the shared
   // worker/social-meta.mjs): folded into one scope so none of their helper names meets a Worker name.
   const inboxNames = [];

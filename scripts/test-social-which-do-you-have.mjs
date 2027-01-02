@@ -132,8 +132,8 @@ for (const lang of ["en", "pt"]) {
             const connectedMeta = META({ connected: true, instagram_login_available: true, accounts: [{ network: "facebook", name: "Example Roofing", health: "ok", webhook_subscribed: true }, { network: "instagram", handle: "exampleroofing", name: "x", health: "ok", webhook_subscribed: true }] });
             const p = page(lang, serverOf(connectedMeta, YT(), START), opts);
             await p.boot();
-            t(lang + " " + where + ": connected: Facebook and Instagram rows are ticked and locked with the word Connected, YouTube is free and unticked", [p.inputs().map((n) => n.checked), p.inputs().map((n) => n.disabled), p.text().split(w.connected).length - 1], [[true, true, false], [true, true, false], 2]);
-            t(lang + " " + where + ": connected: no Facebook, Instagram or YouTube connect button until YouTube is checked, and the calm line about adding YouTube", [p.connectButtons(), p.text().includes(w.add)], [[], true]);
+            t(lang + " " + where + ": connected (changed 2027-01-01: a connected network is never offered again): only the YouTube row is drawn, unticked and free, no Connected rows", [p.inputs().map((n) => n.checked), p.inputs().map((n) => n.disabled), p.rows().map((n) => n.children[1].textContent), p.text().split(w.connected).length - 1], [[false], [false], [w.rows[2]], 0]);
+            t(lang + " " + where + ": connected: no Facebook, Instagram or YouTube connect button until YouTube is checked, and the plain line asking to check what they have (the old add YouTube line is replaced by it)", [p.connectButtons(), p.text().includes(w.none)], [[], true]);
             t(lang + " " + where + ": connected: the connection card (names, Disconnect) is still there", [p.box.textContent.includes("Facebook: Example Roofing"), p.box.textContent.includes("@exampleroofing"), p.all().some((n) => n.tagName === "BUTTON" && n.textContent === w.off) || p.box.all().some((n) => n.tagName === "BUTTON" && n.textContent === w.off)], [true, true, true]);
             await p.tick(w.rows[2]);
             t(lang + " " + where + ": connected: checking YouTube gives its own Connect YouTube button only", p.connectButtons().concat(p.box.all().filter((n) => n.tagName === "BUTTON" && n.textContent === w.yt).map((n) => n.textContent)).filter((v, i, a) => a.indexOf(v) === i), [w.yt]);
@@ -143,10 +143,15 @@ for (const lang of ["en", "pt"]) {
             t(lang + " " + where + ": Disconnect asks first (Yes, disconnect and delete) and sends nothing yet", [!!yes, p.calls.filter((c) => c.path === "/connect/disconnect").length], [true, 0]);
             (yes.listeners.click || []).forEach((f) => f({})); await flush();
             t(lang + " " + where + ": the confirmed Disconnect sends the confirmation", p.calls.filter((c) => c.path === "/connect/disconnect").map((c) => c.body), [{ confirm: true }]);
-            // YouTube connected: its row is locked too
-            const q = page(lang, serverOf(connectedMeta, YT({ connected: true, channel: { name: "Chan", handle: "chan", health: "ok" }, posting_enabled: true }), START), opts);
+            // YouTube connected only (changed 2027-01-01: a connected network is never offered again)
+            const ytOn = YT({ connected: true, channel: { name: "Chan", handle: "chan", health: "ok" }, posting_enabled: true });
+            const q = page(lang, serverOf(META({ instagram_login_available: true }), ytOn, START), opts);
             await q.boot();
-            t(lang + " " + where + ": YouTube connected: all three rows ticked and locked", [q.inputs().map((n) => n.checked), q.inputs().map((n) => n.disabled)], [[true, true, true], [true, true, true]]);
+            t(lang + " " + where + ": YouTube connected, Facebook and Instagram not: only the Facebook Page and Instagram rows are drawn, unticked and free; YouTube is not offered again", [q.inputs().map((n) => n.checked), q.inputs().map((n) => n.disabled), q.rows().map((n) => n.children[1].textContent)], [[false, false], [false, false], [w.rows[0], w.rows[1]]]);
+            // all three connected: no check boxes at all, no Connect button
+            const r = page(lang, serverOf(connectedMeta, ytOn, START), opts);
+            await r.boot();
+            t(lang + " " + where + ": all three connected: no check box screen and no Connect button at all", [r.box.all().filter((n) => n.tagName === "INPUT").length, r.grid.all().filter((n) => n.tagName === "INPUT").length, r.box.all().concat(r.grid.all()).filter((n) => n.tagName === "BUTTON" && /^(Connect|Conectar) /.test(n.textContent)).length, r.box.textContent.includes(w.q)], [0, 0, 0, false]);
         }
         // ---- remembered across visits, scoped to the business ----
         {
@@ -186,7 +191,7 @@ for (const lang of ["en", "pt"]) {
     const src = read("social-client-mode.js");
     const part = src.slice(src.indexOf("// ---- \"Which social media do you have?\""), src.indexOf("function line(box, text, cls)"));
     t("the new code writes no HTML, opens no pop up, and stores only the three marks under the business key", [/innerHTML|insertAdjacentHTML|document\.write|outerHTML/.test(part), /(^|[^A-Za-z0-9_.])(confirm|alert|prompt)\s*\(/.test(part.replace(/\/\/.*$/gm, "")), (part.match(/localStorage\.setItem\(/g) || []).length, /JSON\.stringify\(\{ fb: sel\.fb, ig: sel\.ig, yt: sel\.yt \}\)/.test(part)], [false, false, 1, true]);
-    t("no loud colour: the new styles carry only the page's own colours with a calm fallback (ink, gold, a soft green, the border line)", [...new Set((part.match(/#[0-9a-fA-F]{3,8}\b/g) || []).map((c) => c.toLowerCase()))].sort(), ["#1a1a1d", "#3f7d4e", "#c9a43a", "#e8e2d9"]);
+    t("no loud colour: the new styles carry only the page's own colours with a calm fallback (ink, gold, the border line; the soft green went with the removed Connected label, 2027-01-01)", [...new Set((part.match(/#[0-9a-fA-F]{3,8}\b/g) || []).map((c) => c.toLowerCase()))].sort(), ["#1a1a1d", "#c9a43a", "#e8e2d9"]);
     t("Portuguese carries its accents", /\b(nao|voce|pagina do Facebook|nos conectamos)\b/i.test(part), false);
     t("the three screens load the setting file with ONE version stamp", ["social.html", "social-calendar.html", "social-inbox.html"].map((f) => (read(f).match(/social-client-mode\.js\?v=(\d+)/) || [])[1]).filter((v, i, a) => a.indexOf(v) === i).length, 1);
 }

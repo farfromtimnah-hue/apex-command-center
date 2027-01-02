@@ -39,7 +39,14 @@ const HANDLER = portal.slice(a, b);
 
 // ---- fixtures: the Worker's answers -------------------------------------------------------------------------------------------
 const NOT_CONNECTED = { "/connect/state": { available: true, connected: false, accounts: [], features: [], instagram_login_available: true }, "/youtube/state": { available: true, connected: false, channel: null, features: [] } };
-const CONNECTED = { "/connect/state": { available: true, connected: true, accounts: [{ network: "facebook", name: "Test Page", health: "ok" }, { network: "instagram", name: "test_ig", health: "ok" }], features: [] }, "/youtube/state": { available: true, connected: false, channel: null, features: [] } };
+const SOCIAL_DATA = { "": { sync_on: true, channels: [
+    { id: "c-ig", network: "instagram", language: "en", name: "test_ig", state: "collecting", can_refresh: true, saved_day: "2027-01-01", updated_at: "2027-01-01T15:00:00Z", numbers: [{ metric: "followers_count", value: 120, day: "2027-01-01" }, { metric: "media_count", value: 14, day: "2027-01-01" }], posts: [] },
+    { id: "c-fb", network: "facebook", language: "en", name: "Test Page", state: "collecting", can_refresh: true, saved_day: "2027-01-01", updated_at: "2027-01-01T15:00:00Z", numbers: [{ metric: "fan_count", value: 88, day: "2027-01-01" }], posts: [] }] } };
+const META_ON = { available: true, connected: true, accounts: [{ network: "facebook", name: "Test Page", health: "ok" }, { network: "instagram", name: "test_ig", health: "ok" }], features: [] };
+const YT_ON = { available: true, connected: true, channel: { name: "Test Channel", handle: "testchannel", health: "ok" }, posting_enabled: true, features: [] };
+const CONNECTED = Object.assign({ "/connect/state": META_ON, "/youtube/state": { available: true, connected: false, channel: null, features: [] } }, SOCIAL_DATA);
+const YT_ONLY = Object.assign({ "/connect/state": { available: true, connected: false, accounts: [], features: [], instagram_login_available: true }, "/youtube/state": YT_ON }, SOCIAL_DATA);
+const ALL_THREE = Object.assign({ "/connect/state": META_ON, "/youtube/state": YT_ON }, SOCIAL_DATA);
 function answer(state, path) {
     const p = path.replace(/^\/api\/portal\/social/, "").split("?")[0];
     if (state[p]) { return state[p]; }
@@ -96,7 +103,7 @@ const evalIn = async (expr) => { const r = await send("Runtime.evaluate", { expr
 // ---- the measuring -------------------------------------------------------------------------------------------------------------
 const PAGES = ["social.html", "social-calendar.html", "social-inbox.html"];
 const VIEWS = [["desktop 1200x900", 1200, 900, false], ["phone 390x844", 390, 844, true]];
-const STATES = [["not connected", NOT_CONNECTED], ["connected", CONNECTED]];
+const STATES = [["not connected", NOT_CONNECTED], ["connected", CONNECTED], ["only YouTube", YT_ONLY], ["all three", ALL_THREE]];
 const rows = [];
 for (const [vname, w, h, mobile] of VIEWS) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile });
@@ -108,7 +115,8 @@ for (const [vname, w, h, mobile] of VIEWS) {
             const m = await evalIn(`(function(){var f=document.querySelector('iframe.social-frame');var d=f.contentDocument;var fr=f.getBoundingClientRect();var ft=document.getElementById('legalFoot').getBoundingClientRect();
               var kids=[].slice.call(d.body.children).filter(function(e){var s=d.defaultView.getComputedStyle(e);return s.display!=='none'&&s.position!=='fixed'&&e.getBoundingClientRect().height>0;});
               var last=kids.reduce(function(m,e){return Math.max(m,e.getBoundingClientRect().bottom+d.defaultView.scrollY);},0);
-              return {frame:Math.round(fr.height),bodyH:Math.round(d.body.getBoundingClientRect().height),lastContentBottom:Math.round(last),footerGap:Math.round(ft.top-fr.bottom),docScroll:d.documentElement.scrollHeight,vh:d.defaultView.innerHeight};})()`);
+              var g=d.getElementById('socialGrid'),c=d.getElementById('socialConnect');var ord=g&&c?(g.compareDocumentPosition(c)&4?'numbers first':'panel first'):'';var txt=c&&!c.hidden?c.innerText:'';var offered=[].slice.call(d.querySelectorAll('label.check')).map(function(l){return l.innerText.trim();});var cbtn=[].slice.call(d.querySelectorAll('button')).map(function(b){return b.innerText.trim();}).filter(function(x){return /^Connect /.test(x);});var pnum=(g?g.querySelectorAll('.sc-num').length:0);
+              return {panelText:txt.split(String.fromCharCode(10)).join(' | ').trim(),order:ord,offered:offered.join('|'),connectButtons:cbtn.join('|'),numberBoxes:pnum,panelVisible:!!(c&&!c.hidden),panelH:c?Math.round(c.getBoundingClientRect().height):0,staleLine:/connection panel above/.test(d.body.innerText),frame:Math.round(fr.height),bodyH:Math.round(d.body.getBoundingClientRect().height),lastContentBottom:Math.round(last),footerGap:Math.round(ft.top-fr.bottom),docScroll:d.documentElement.scrollHeight,vh:d.defaultView.innerHeight};})()`);
             rows.push({ view: vname, state: sname, page, ...m, blankUnderContent: Math.max(0, m.frame - m.lastContentBottom), calls: workerCalls.length });
         }
     }
@@ -134,11 +142,21 @@ if (!BEFORE) {
     console.log("Pop over sheets (window 1200x900, full size is 750):"); console.table(sheetRows);
 }
 console.log((BEFORE ? "BEFORE (fixed size, no handler)" : "AFTER (portal size handler)") + "\n");
+console.log("social.html facts (numbers first, what the panel offers):"); for (const r of rows.filter((x) => x.page === "social.html" && x.view.startsWith("desktop"))) { console.log("  [" + r.state + "] panel says: " + (r.panelText || "(nothing)")); } console.table(rows.filter((r) => r.page === "social.html").map((r) => ({ view: r.view, state: r.state, order: r.order, numberBoxes: r.numberBoxes, panelVisible: r.panelVisible, panelH: r.panelH, checkRowsOffered: r.offered, connectButtons: r.connectButtons, staleLine: r.staleLine })));
 console.table(rows.map((r) => ({ view: r.view, state: r.state, page: r.page, frameHeight: r.frame, contentBottom: r.lastContentBottom, blankUnderContent: r.blankUnderContent, footerGapBelowFrame: r.footerGap, workerCalls: r.calls })));
 chrome.kill(); server.close();
 if (!BEFORE) {
     const bad = rows.filter((r) => r.blankUnderContent > 24 || Math.abs(r.footerGap) > 1);
     if (bad.length) { console.log("FAIL: blank space under content (more than 24 px) or the footer not directly under the frame:", JSON.stringify(bad.map((r) => [r.view, r.state, r.page, r.blankUnderContent, r.footerGap]))); process.exit(1); }
+    const wrong = [];
+    for (const r of rows.filter((x) => x.page === "social.html")) {
+        if (r.staleLine) { wrong.push([r.view, r.state, "stale line on the page"]); }
+        if (r.state === "connected" && (r.order !== "numbers first" || r.numberBoxes < 3 || r.offered !== "YouTube" || r.connectButtons !== "")) { wrong.push([r.view, r.state, r.order, r.numberBoxes, r.offered, r.connectButtons]); }
+        if (r.state === "only YouTube" && (r.order !== "numbers first" || r.offered !== "Facebook Page|Instagram" || /YouTube/.test(r.offered))) { wrong.push([r.view, r.state, r.order, r.offered]); }
+        if (r.state === "all three" && (r.order !== "numbers first" || r.offered !== "" || r.connectButtons !== "" || !r.panelVisible)) { wrong.push([r.view, r.state, r.order, r.offered, r.connectButtons, r.panelVisible]); }
+        if (r.state === "not connected" && (r.offered !== "Facebook Page|Instagram|YouTube")) { wrong.push([r.view, r.state, r.offered]); }
+    }
+    if (wrong.length) { console.log("FAIL: the numbers page does not show the right connect material:", JSON.stringify(wrong)); process.exit(1); }
     const badSheet = sheetRows.filter((r) => r.sheetOpenHeight !== 750 || r.sheetFlag !== "1" || r.afterClose !== r.contentHeight || !r.stillSame);
     if (badSheet.length) { console.log("FAIL: a pop over sheet did not get the full window or the window did not return:", JSON.stringify(badSheet)); process.exit(1); }
     console.log("PASS: every window ends within 24 px of its last content and the footer sits directly under the frame; pop over sheets get the full window and it returns.");

@@ -562,7 +562,7 @@
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798846458"></script>
+  <script src="social-client-mode.js?v=1798851945"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -2525,7 +2525,7 @@
         // CLIENT mode: the YouTube pill is the client's OWN channel, drawn in the language it was connected in. With no channel
         // connected, one plain line (once, in the English box) points to the Connect panel instead of a pill.
         if (CLIENT_MODE && c === "yt" && !acct) {
-          if (!((state.data && state.data.youtube_accounts) || []).length && l === "en") { chips.appendChild(el("span", "sc-note np-yt-none", t("YouTube: não conectado. Conecte no painel de conexão acima.", "YouTube: not connected. Connect it in the connection panel above."))); }
+          if (!((state.data && state.data.youtube_accounts) || []).length && l === "en") { chips.appendChild(el("span", "sc-note np-yt-none", t("YouTube: não conectado. Marque o YouTube no painel de conexão acima, se você tem um canal.", "YouTube: not connected. Check YouTube in the connection panel above if you have a channel."))); }
           return;
         }
         var cw = el("span", "chipwrap");

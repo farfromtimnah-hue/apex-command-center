@@ -305,7 +305,7 @@
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798846458"></script>
+  <script src="social-client-mode.js?v=1798851945"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -839,11 +839,8 @@ function escHtml(str) {
       return h + '</div>' + youtubeHtml(c) + ytPeriodHtml(c) + notesHtml(c) + postsHtml(c) + '</article>';
     }
 
-    // CLIENT mode: with no YouTube channel connected, one plain line that points to the Connect panel.
-    function clientYoutubeNoteHtml(channels) {
-      if (!CLIENT_MODE || channels.some(function (c) { return c.network === "youtube"; })) { return ""; }
-      return '<p class="sc-note" id="ytNotConnected">' + t("YouTube: não conectado. Use o botão Conectar o YouTube no painel de conexão acima.", "YouTube: not connected. Use the Connect YouTube button in the connection panel above.") + '</p>';
-    }
+    // CLIENT mode: no "YouTube: not connected" line here. The connect panel (social-client-mode.js) offers YouTube in its own check box
+    // only when it is not connected, so a line pointing at a panel or a button would be stale or point at nothing.
     function render() {
       var grid = document.getElementById("socialGrid");
       var all = document.getElementById("refreshAll");
@@ -862,7 +859,7 @@ function escHtml(str) {
         if (state.loadError) { grid.innerHTML = '<div><button type="button" class="btn-line" onclick="loadSocial()">' + t("Tentar novamente", "Try again") + '</button></div>'; }
         return;
       }
-      grid.innerHTML = channels.map(cardHtml).join("") + clientYoutubeNoteHtml(channels);
+      grid.innerHTML = channels.map(cardHtml).join("");
       renderVisits();
     }
 

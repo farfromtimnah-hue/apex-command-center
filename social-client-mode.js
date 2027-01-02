@@ -183,9 +183,7 @@
     ".sc-which .check:has(input:focus-visible){outline:2px solid var(--gold,#C9A43A);outline-offset:2px}" +
     ".sc-form.sc-which .check input{width:24px;height:24px;min-height:0;padding:0;flex:0 0 auto;cursor:pointer;accent-color:var(--text,#1a1a1d)}" +
     ".sc-which .check input:focus-visible{outline:none}" +
-    ".sc-which .check .done{margin-left:auto;font-size:13px;font-weight:700;color:var(--green,#3f7d4e)}" +
-    ".sc-which .check.locked,.sc-which .check.locked input{cursor:default}" +
-    ".sc-which .sc-sep{border-top:1px solid var(--border,#e8e2d9);padding-top:12px;display:flex;flex-direction:column;gap:10px}.sc-which .sc-sep b{font-size:15px}" +
+            ".sc-which .sc-sep{border-top:1px solid var(--border,#e8e2d9);padding-top:12px;display:flex;flex-direction:column;gap:10px}.sc-which .sc-sep b{font-size:15px}" +
     ".sc-which .sc-calm{font-size:14px;color:var(--text,#1a1a1d);background:var(--fill,rgba(120,120,128,.12));border-radius:14px;padding:10px 12px}" +
     ".sc-which .sc-help{font-size:14px;color:var(--text,#1a1a1d);background:var(--gold-dim,rgba(201,164,58,.14));border-radius:14px;padding:10px 12px}" +
     ".sc-form>*{min-width:0;max-width:100%}.sc-form .sc-note,.sc-form .sc-help,.sc-form .sc-calm,.sc-form li{overflow-wrap:anywhere;word-break:break-word}.sc-form .sc-perms{margin:0;padding-left:20px}.sc-help summary{cursor:pointer;font-weight:600}";
@@ -206,6 +204,10 @@
   function refocus(selector) {
     try { var n = document.querySelector(selector); if (n && n.focus) { n.focus(); } } catch (e) { sel.kept = false; }
   }
+  // Connect material is for what is NOT connected yet: a connected network is never offered again (no check row, no Connect button).
+  function metaOffered() { return !metaLocked() && !!(mode.state && mode.state.available && !mode.state.failed); }
+  function ytOffered() { return !ytLocked() && !!(mode.youtube && mode.youtube.available && !mode.youtube.failed); }
+  function offeredPicked() { return (!metaLocked() && (sel.fb || sel.ig)) || (!ytLocked() && sel.yt); }
   function drawChecks(host) {
     var fs = el("fieldset");
     fs.appendChild(el("legend", "", t("Quais redes sociais você tem?", "Which social media do you have?")));
@@ -213,13 +215,12 @@
     var box = el("div", "checks");
     [["fb", "Página do Facebook", "Facebook Page"], ["ig", "Instagram", "Instagram"], ["yt", "YouTube", "YouTube"]].forEach(function (r) {
       var k = r[0];
-      var locked = k === "yt" ? ytLocked() : metaLocked();
-      var lab = el("label", "check" + (locked ? " locked" : ""));
-      var cb = document.createElement("input"); cb.setAttribute("type", "checkbox"); cb.checked = locked ? true : sel[k]; cb.disabled = locked;
+      if (k === "yt" ? ytLocked() : metaLocked()) { return; }
+      var lab = el("label", "check");
+      var cb = document.createElement("input"); cb.setAttribute("type", "checkbox"); cb.checked = sel[k];
       cb.setAttribute("data-which", k);
       cb.addEventListener("change", function () { sel[k] = !!cb.checked; whichSave(); ui.msg = ""; draw(); refocus('input[data-which="' + k + '"]'); });
       lab.appendChild(cb); lab.appendChild(el("span", "", t(r[1], r[2])));
-      if (locked) { lab.appendChild(el("span", "done", t("Conectado", "Connected"))); }
       box.appendChild(lab);
     });
     fs.appendChild(box);
@@ -271,6 +272,20 @@
     else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); c.children[0].disabled = yt.busy; sec.appendChild(c); ytLegal(sec); ytDetails(sec); }
     host.appendChild(sec);
   }
+  // ONE short line with links, never a paragraph. full: with nothing connected it also says the short promise; with something
+  // connected it is only the links (Privacy, and for a connected channel the YouTube terms and where to remove the access at Google).
+  function privacyLine(host, linksOnly) {
+    var p = el("div", "sc-note", linksOnly ? "" : t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado. ", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted. "));
+    p.setAttribute("data-privacy-line", "1");
+    p.appendChild(linkTo("privacy.html", t("Privacidade do Apex", "Apex privacy")));
+    if (ytLocked()) {
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(linkTo("https://www.youtube.com/t/terms", t("Termos de Serviço do YouTube", "YouTube Terms of Service")));
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(linkTo(YT_GOOGLE_ACCESS, t("Remover o acesso no Google", "Remove access at Google")));
+    }
+    host.appendChild(p);
+  }
   // The whole form: the question, the checks, and the answer for what is checked. Drawn ONCE per screen.
   function connectForm(host, inGrid) {
     var card = el("div", "sc-form sc-which");
@@ -279,10 +294,9 @@
     var answers = el("div", "sc-form"); answers.setAttribute("role", "region"); answers.setAttribute("aria-live", "polite");
     if (!metaLocked()) { metaAnswer(answers, mode.state); }
     if (inGrid) { ytAnswer(answers); }
-    if (!picked("fb") && !picked("ig") && !picked("yt")) { answers.appendChild(el("div", "sc-note", t("Marque as que você tem.", "Check the ones you have."))); }
-    if (metaLocked() && !picked("yt") && mode.youtube && mode.youtube.available && !ytLocked()) { answers.appendChild(el("div", "sc-note", t("Quer somar o YouTube? Marque ele acima.", "Want to add YouTube? Check it above."))); }
+    if (!offeredPicked()) { answers.appendChild(el("div", "sc-note", t("Marque as que você tem.", "Check the ones you have."))); }
     card.appendChild(answers);
-    if (!inGrid) { card.appendChild(el("div", "sc-note", t("O Apex só lê e publica nas SUAS contas. Você pode desconectar quando quiser, e tudo é apagado.", "Apex only reads and posts on YOUR accounts. You can disconnect whenever you want, and everything is deleted."))); }
+    if (!inGrid) { privacyLine(card, false); }
     host.appendChild(card);
   }
   var formOn = false;
@@ -296,14 +310,54 @@
     box.hidden = false;
     // one column (the same class as each section), so the two sections keep the same space between them as their own lines
     var wrap = el("div", "sc-form");
-    box.appendChild(wrap);
     whichStyle();
     // the question and the checks are drawn ONCE per screen: in the numbers screen's own card when nothing is connected there, else here
-    formOn = !!(token && mode.state && mode.youtube && !gridHome() && ((mode.state.available && !mode.state.failed) || (mode.youtube.available && !mode.youtube.failed) || mode.anyConnected));
+    // the form (the question and the checks) exists only while at least one network that can be connected is not connected yet
+    formOn = !!(token && mode.state && mode.youtube && !gridHome() && (metaOffered() || ytOffered()));
     if (formOn) { connectForm(wrap, false); }
     drawMeta(wrap);
     drawYoutube(wrap);
+    stateFailures(wrap);
+    // something is connected and there is nothing to add: the only extra line is the short links line (Privacy, and the YouTube links)
+    if (token && mode.anyConnected && !formOn && wrap.children.length) { privacyLine(wrap, true); }
+    // an empty panel is not drawn at all (no blank block)
+    if (wrap.children.length) { box.appendChild(wrap); }
+    box.hidden = !wrap.children.length;
+    place(box);
     drawNothingYet();
+  }
+  // On the numbers screen with something connected, the numbers come first: the panel sits BELOW them. It sits above the numbers only
+  // while it has news to show (a message, a result of coming back from Facebook or Google, a choice to make).
+  // Something is connected and the state call of the OTHER network failed (not a 403, which means Not available yet): say which call,
+  // the status and the count, on the page and in the log. Never a silent gap.
+  function stateFailures(wrap) {
+    if (!mode.anyConnected) { return; }
+    [["Facebook/Instagram", "/connect/state", mode.state, mode.state && mode.state.connected], ["YouTube", "/youtube/state", mode.youtube, mode.youtube && mode.youtube.connected]].forEach(function (r) {
+      var st = r[2];
+      if (!st || !st.failed || st.failed === 403 || r[3]) { return; }
+      var why = st.failed === 0 ? "network error" : "HTTP " + st.failed;
+      wrap.appendChild(el("div", "sc-note is-error", r[0] + ": " + t("não foi possível verificar", "could not check") + " [GET " + r[1] + ": " + why + ", 0 " + t("itens", "items") + "]"));
+      try { window.console.error("[social connect] GET " + r[1] + " failed: " + why + ", 0 items returned"); } catch (e) { /* no console */ }
+    });
+  }
+  function hasNews() {
+    var backNews = back === "declined" || /^failed(-|$)/.test(back);
+    var ytNews = !yt.done && !!(YT_BACK[ytBack] || /^failed-/.test(ytBack));
+    return !!(ui.pages || ui.msg || backNews || yt.channels || yt.msg || ytNews);
+  }
+  function place(box) {
+    var grid = document.getElementById("socialGrid");
+    if (!grid || !box.parentNode || !grid.parentNode) { return; }
+    var below = mode.anyConnected && !hasNews();
+    try {
+      if (below) { if (grid.nextElementSibling !== box) { grid.parentNode.insertBefore(box, grid.nextSibling); } }
+      else if (box.nextElementSibling !== grid) { grid.parentNode.insertBefore(box, grid); }
+    } catch (e) {
+      // the panel stays where it is (still shown, only its place is not the intended one); the reason is in the log
+      mode.placeError = "moving the connect panel " + (below ? "below" : "above") + " the numbers failed: " + String((e && e.message) || e);
+      try { window.console.error("[social connect] " + mode.placeError); } catch (e2) { /* no console */ }
+      try { var ne = el("div", "sc-note is-error", t("A ordem desta tela não pôde ser ajustada.", "This screen's order could not be adjusted.") + " [" + mode.placeError + "]"); box.appendChild(ne); } catch (e3) { /* the log has it */ }
+    }
   }
   // The numbers screen only (social.html has #socialGrid): with nothing connected, the grid says so in one plain line and
   // carries the same Connect buttons right there, instead of "Loading..." for ever. The panel above stays as it is.
@@ -329,7 +383,8 @@
   }
   function drawMeta(box) {
     var card = el("div", "sc-form");
-    card.appendChild(el("b", "", t("Conexão com o Facebook e o Instagram", "Facebook and Instagram connection")));
+    // connected: no heading, only one compact line per connected account with its Disconnect
+    if (!(mode.state && mode.state.connected)) { card.appendChild(el("b", "", t("Conexão com o Facebook e o Instagram", "Facebook and Instagram connection"))); }
     if (!token) { line(card, t("Entre de novo no portal para usar esta tela.", "Sign in to the portal again to use this screen."), "sc-note is-error"); box.appendChild(card); return; }
     var s = mode.state;
     if (ui.msg) { line(card, ui.msg, ui.bad ? "sc-note is-error" : "sc-note"); }
@@ -353,10 +408,10 @@
       list.appendChild(btn(t("Cancelar", "Cancel"), "btn-line", function () { ui.pages = null; ui.pending = ""; draw(); }));
       card.appendChild(list); box.appendChild(card); return;
     }
-    if (s.failed === 403) { if (!formOn) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
+    if (s.failed === 403) { if (!formOn && !mode.anyConnected) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected) {
       // the question and the checks (the form) carry the choice; this card only says so when there is no form
-      if (!s.available && !formOn) { line(card, t("Ainda não disponível.", "Not available yet.")); }
+      if (!s.available && !formOn && !mode.anyConnected) { line(card, t("Ainda não disponível.", "Not available yet.")); }
       if (card.children.length > 1) { box.appendChild(card); }
       return;
     }
@@ -495,8 +550,9 @@
   function drawYoutube(box) {
     if (!token) { return; }
     var card = el("div", "sc-form sc-youtube");
-    card.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
     var s = mode.youtube;
+    // connected: no heading, only one compact line for the channel with its Disconnect
+    if (!(s && s.connected && !yt.channels)) { card.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection"))); }
     if (yt.msg) { line(card, yt.msg, yt.bad ? "sc-note is-error" : "sc-note"); }
     if (!yt.done && YT_BACK[ytBack]) { line(card, t(YT_BACK[ytBack][0], YT_BACK[ytBack][1]) + (ytBack === "denied" || ytBack === "expired" ? "" : " " + ytStill()), "sc-note is-error"); }
     if (!yt.done && /^failed-/.test(ytBack)) {
@@ -521,18 +577,14 @@
     // unchecked (and a form is drawn): the YouTube section stays out of the way unless it has news (a message, the confirmation above)
     // nothing connected on the numbers screen: the checks and the YouTube Connect button are in the grid's own card, so this panel adds no second Connect YouTube block (its news lines above stay)
     if (!s.connected && gridHome()) { if (card.children.length > 1) { box.appendChild(card); } return; }
-    var want = sel.yt || !formOn;
+    // nothing to show about YouTube unless it was checked; with nothing at all connected and no form, the plain Not available yet line stays
+    var want = sel.yt || (!formOn && !mode.anyConnected);
     if (s.failed === 403 || (!s.available && !s.connected)) { if (want) { line(card, t("Ainda não disponível.", "Not available yet.")); } if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected && !want) { if (card.children.length > 1) { box.appendChild(card); } return; }
     if (!s.connected) {
-      line(card, t("Não conectado. Conecte o canal do YouTube da sua empresa para ver os números do canal aqui e agendar o envio dos seus vídeos. O Apex vai pedir ao Google estas três permissões:", "Not connected. Connect your business's YouTube channel to see your channel's numbers here and schedule your video uploads. Apex will ask Google for these three permissions:"));
-      var ul = el("ul", "sc-perms");
-      YT_PERMISSIONS.forEach(function (p) { ul.appendChild(el("li", "sc-note", t(p[0], p[1]))); });
-      card.appendChild(ul);
-      line(card, t("O Apex nunca muda nem apaga mais nada no seu canal. Você pode desconectar quando quiser, e tudo o que o Apex guardou é apagado.", "Apex never changes or deletes anything else on your channel. You can disconnect whenever you want, and everything Apex stored is deleted."));
+      // the permission wording is folded under one short line (wording unchanged), the same as under the numbers screen's own button
       if (inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
-      else { var go = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); go.children[0].disabled = yt.busy; card.appendChild(go); }
-      ytLegal(card);
+      else { var go = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); go.children[0].disabled = yt.busy; card.appendChild(go); ytLegal(card); ytDetails(card); }
       box.appendChild(card); return;
     }
     var ch = s.channel || {};
@@ -540,8 +592,8 @@
     var who = el("div", needs ? "sc-note is-error" : "sc-note");
     who.textContent = "YouTube: " + String(ch.name || "YouTube") + (ch.handle ? " (@" + String(ch.handle) + ")" : "") + " - " + (needs ? t("o Google pede que você conecte de novo. Os números e os envios deste canal estão parados até lá.", "Google asks you to connect again. This channel's numbers and uploads are stopped until then.") : t("conectado", "connected"));
     card.appendChild(who);
-    (s.features || []).forEach(function (f) { line(card, t(f.pt, f.en) + ": " + (f.on ? t("ligado", "on") : t("desligado", "off")), f.on ? "sc-note" : "sc-note is-error"); });
-    if (!needs) { line(card, s.posting_enabled ? t("A postagem está ligada para este canal. Cada vídeo só sobe depois que você aprova e agenda. Você pode desligar no calendário de posts.", "Posting is on for this channel. A video goes up only after you approve and schedule it. You can switch it off in the post calendar.") : t("A postagem está desligada para este canal. Ligue no calendário de posts para enviar vídeos.", "Posting is off for this channel. Switch it on in the post calendar to upload videos.")); }
+    (s.features || []).filter(function (f) { return !f.on; }).forEach(function (f) { line(card, t(f.pt, f.en) + ": " + t("desligado", "off"), "sc-note is-error"); });
+    if (!needs && !s.posting_enabled) { line(card, t("A postagem está desligada para este canal. Ligue no calendário de posts para enviar vídeos.", "Posting is off for this channel. Switch it on in the post calendar to upload videos.")); }
     var acts = el("div", "sc-actions");
     if (needs && !inApp()) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", ytConnect); rb.disabled = yt.busy; acts.appendChild(rb); }
     if (needs && inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
@@ -555,7 +607,6 @@
       c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { yt.confirm = false; draw(); }));
       card.appendChild(c2);
     }
-    ytLegal(card);
     box.appendChild(card);
   }
 

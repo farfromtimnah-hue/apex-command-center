@@ -19,6 +19,7 @@ import { handleBsSocialPosts, handlePortalSocialPosts } from "./social-posts-rou
 import { socialPublishTick } from "./social-publish-tick.mjs";
 import { handleBsSocialInbox, handlePortalSocialInbox } from "./social-inbox-routes.mjs";
 import { handleBsSocialInboxPlus } from "./social-inbox-redesign.mjs";
+import { handleBsMetaCalls } from "./social-meta-calls-routes.mjs";
 import { handlePortalSocialConnect, socialMetaCallback, connectReady as socialConnectReady, connectCleanup as socialConnectCleanup } from "./social-connect.mjs";
 import { portalSocialRoute } from "./social-portal.mjs";
 import { isSocialClientBusiness } from "./social-business.mjs";
@@ -80192,6 +80193,10 @@ function socialInboxPlusDeps() {
         }
     });
 }
+// The Meta App Review call ledger (worker/social-meta-calls-routes.mjs): staff only, the test client only.
+function metaCallsDeps() {
+    return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, cors: CORS_HEADERS };
+}
 function socialPublishDeps() {
     return { fetch: function(u, o) { return fetch(u, o); }, open: tokenOpen, seal: tokenSeal, notify: notifyNicoleTelegram, push: pushToUsers,
         authenticate: authenticate, bsIsStaff: bsIsStaff, jsonOk: jsonOk, jsonErr: jsonErr, jsonErr2: jsonErr2, actorName: actorName, cors: CORS_HEADERS };
@@ -80324,6 +80329,8 @@ function bsRoute(path, method, request, env) {
     if (path === "/api/bs/social/youtube/disconnect" && method === "POST") { return handleBsSocial(request, env, "youtube-disconnect"); }
     // Deletion on request of a client business's YouTube data (role developer only; never Apex's own business).
     if (path === "/api/bs/social/youtube/erase" && method === "POST") { return handleBsSocialYoutubeErase(request, env); }
+    if (path === "/api/bs/social/meta-calls/run" && method === "POST") { return handleBsMetaCalls(request, env, "run", metaCallsDeps()); }
+    if (path === "/api/bs/social/meta-calls/ledger" && method === "GET") { return handleBsMetaCalls(request, env, "ledger", metaCallsDeps()); }
     if (path === "/api/bs/social/inbox" && method === "GET") { return handleBsSocialInbox(request, env, "list", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/open" && method === "POST") { return handleBsSocialInbox(request, env, "open", socialInboxDeps()); }
     if (path === "/api/bs/social/inbox/reply" && method === "POST") { return handleBsSocialInbox(request, env, "reply", socialInboxDeps()); }

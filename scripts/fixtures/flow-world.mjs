@@ -100,6 +100,19 @@ export function loadWorker() {
     }
     src = "var {" + schedWanted.join(", ") + "} = (function () {\n" + parts + "\nreturn {" + schedWanted.join(", ") + "};\n})();\n" + src;
   }
+  // The Meta call ledger routes (worker/social-meta-calls-routes.mjs and the modules it imports): each module in its own inner scope,
+  // all inside one outer scope, so no helper name meets a Worker name. Classes are exported too (Stats).
+  src = src.replace(/^import \{([^}]*)\} from "\.\/social-meta-calls-routes\.mjs";$/m, function (m, names) {
+    const pick = names.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+    let parts = "";
+    for (const f of ["social-meta.mjs", "social-business.mjs", "social-meta-calls.mjs", "social-meta-calls-routes.mjs"]) {
+      let text = readFileSync(new URL("worker/" + f, root), "utf8").replace(/^import[\s\S]*?from "[^"]+";\n/gm, "");
+      const ex = [...text.matchAll(/^export (?:async function|function|const|let|var|class) ([A-Za-z0-9_$]+)/gm)].map(function (x) { return x[1]; });
+      text = text.replace(/^export /gm, "");
+      parts += "var {" + ex.join(", ") + "} = (function () {\n" + text + "\nreturn {" + ex.join(", ") + "};\n})();\n";
+    }
+    return "var {" + pick.join(", ") + "} = (function () {\n" + parts + "\nreturn {" + pick.join(", ") + "};\n})();";
+  });
   // The client YouTube connect (worker/social-youtube-connect.mjs and the modules it imports): each module in its own inner
   // scope, all inside one outer scope, so no helper name meets a Worker name. "a as b" in the import is kept.
   src = src.replace(/^import \{([^}]*)\} from "\.\/social-youtube-connect\.mjs";$/m, function (m, names) {

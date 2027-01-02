@@ -1,0 +1,344 @@
+// The Meta API call ledger for Apex Lead Sync (app 2636167286809966), written 2027-01-01.
+//
+// WHY: Meta's App Review counts real successful API calls per permission. Last time "once or twice on everything" was not enough
+// and Nicole waited for a counter that could never move. Rule: never tell her to wait for Meta's counter until THIS ledger shows
+// the full number of successful calls for every permission (plan: knowledge/meta-app-review-api-call-counter-lessons-and-call-plan-2027-01-01.md).
+//
+// TWO DOORS, ONE LOGIC:
+//   - the Worker runner at the bottom (two staff routes, the ledger lives in the existing R2 bucket ASSETS), and
+//   - scripts/meta-call-ledger.mjs (a local script with a file ledger, tested against a fake Meta). It imports PLAN, the
+//     engine (runPermissions), the table and the helpers from this file, so the 14 permission call list exists once.
+//
+// THE WALLS (Worker side; every one answers with the step that refused and why, never a token):
+//   - staff login only (authenticate + bsIsStaff, the same gate as the other staff social routes). No shared secret, no address token.
+//   - the business is test-client-temp-001 ONLY. Any other id is refused before the database, the token or Meta is touched.
+//   - the token is opened inside the Worker, sent only in the Authorization header, and scrubbed out of everything stored or returned.
+//   - WRITE calls happen only when the request says writes:true AND targets.writesApproved is true, and only on ids and texts named
+//     in the request (Apex's own test content). Nothing is invented.
+//   - before any counted call: GET /me must be the test Page and GET /app must be Apex Lead Sync. Either mismatch refuses the run.
+//   - a call that cannot be written to the ledger is never made: the run takes the lock (written to R2) before the first call.
+//
+// NOT RUN AGAINST META. Which calls Meta COUNTS for each permission is UNPROVEN (the plan says so per row).
+
+import { GRAPH_VERSION } from "./social-meta.mjs";
+import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
+
+export const TEST_BUSINESS = "test-client-temp-001";
+export const LEAD_SYNC_APP_ID = "2636167286809966";
+export const DEFAULT_GRAPH_BASE = "https://graph.facebook.com/" + GRAPH_VERSION;
+export const READS_REQUIRED = 25;
+export const WRITES_REQUIRED = 5;
+export const MAX_FAILURES_PER_PERMISSION = 5;
+export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014]);
+export const ID = /^[0-9]+(_[0-9]+)?$/;
+
+// ---- the plan: endpoints per permission (UNPROVEN which calls Meta counts) ------------------------------------------
+// need: "key" scalar target, "key[]" non empty list, "key[]!" list with one entry per write still to make.
+const P = (t) => "/" + t.pageId;
+const G = (t) => "/" + t.igId;
+export const PLAN = [
+    { permission: "pages_show_list", token: "user",
+      reads: [{ name: "me/accounts", need: [], path: () => "/me/accounts", params: () => ({ fields: "id,name", limit: 5 }) }], write: null },
+    { permission: "pages_read_engagement", token: "page",
+      reads: [
+          { name: "page/published_posts", need: ["pageId"], path: (t) => P(t) + "/published_posts", params: () => ({ fields: "id", limit: 5 }) },
+          { name: "page fields", need: ["pageId"], path: (t) => P(t), params: () => ({ fields: "id,name,followers_count,fan_count" }) },
+          { name: "page/subscribed_apps", need: ["pageId"], path: (t) => P(t) + "/subscribed_apps", params: () => ({}) }],
+      write: null },
+    { permission: "pages_manage_metadata", token: "page",
+      reads: [{ name: "page/subscribed_apps", need: ["pageId"], path: (t) => P(t) + "/subscribed_apps", params: () => ({}) }],
+      // Repeats the Page's EXISTING Lead Sync subscription (same fields). Never invents a subscription.
+      write: { need: ["pageId"], calls: 2, run: async (t, k, api) => {
+          const cur = await api.call({ step: "read existing subscription", method: "GET", path: P(t) + "/subscribed_apps", params: {}, counted: false });
+          if (!cur.ok) { return cur; }
+          const mine = (Array.isArray(cur.data.data) ? cur.data.data : []).find((a) => a && String(a.id) === LEAD_SYNC_APP_ID);
+          const fields = mine && Array.isArray(mine.subscribed_fields) ? mine.subscribed_fields.filter((f) => typeof f === "string" && f) : [];
+          if (!fields.length) { return api.fail("page/subscribed_apps POST", "REFUSED: the Page has no existing Lead Sync subscription to repeat (" + (Array.isArray(cur.data.data) ? cur.data.data.length : 0) + " apps listed); nothing invented"); }
+          return api.call({ step: "page/subscribed_apps POST", method: "POST", path: P(t) + "/subscribed_apps", params: { subscribed_fields: fields.join(",") }, counted: true });
+      } } },
+    { permission: "pages_manage_posts", token: "page", reads: [],
+      write: { need: ["pageId", "postMessages[]!"], calls: 1, run: async (t, k, api) =>
+          api.call({ step: "page/feed POST", method: "POST", path: P(t) + "/feed", params: { message: t.postMessages[k % t.postMessages.length] }, counted: true }) } },
+    { permission: "pages_read_user_content", token: "page",
+      reads: [
+          { name: "post/comments", need: ["testPostId"], path: (t) => "/" + t.testPostId + "/comments", params: () => ({ fields: "id,message,from", limit: 5 }) },
+          { name: "page/feed with comments", need: ["pageId"], path: (t) => P(t) + "/feed", params: () => ({ fields: "id,comments.limit(3){id,message}", limit: 3 }) }],
+      write: null },
+    { permission: "pages_manage_engagement", token: "page", reads: [],
+      write: { need: ["pageCommentIds[]", "replyMessages[]!"], calls: 1, run: async (t, k, api) =>
+          api.call({ step: "comment reply POST", method: "POST", path: "/" + t.pageCommentIds[k % t.pageCommentIds.length] + "/comments", params: { message: t.replyMessages[k % t.replyMessages.length] }, counted: true }) } },
+    { permission: "pages_messaging", token: "page",
+      reads: [{ name: "page/conversations", need: ["pageId"], path: (t) => P(t) + "/conversations", params: () => ({ fields: "id,updated_time", limit: 5 }) }],
+      write: { need: ["pageId", "pagePsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
+          api.call({ step: "page/messages POST", method: "POST", path: P(t) + "/messages",
+              params: { recipient: { id: t.pagePsid }, messaging_type: "RESPONSE", message: { text: t.dmMessages[k % t.dmMessages.length] } }, counted: true }) } },
+    { permission: "read_insights", token: "page",
+      reads: [
+          { name: "page/insights follows", need: ["pageId"], path: (t) => P(t) + "/insights", params: () => ({ metric: "page_follows,page_post_engagements", period: "day" }) },
+          { name: "page/insights media view", need: ["pageId"], path: (t) => P(t) + "/insights", params: () => ({ metric: "page_media_view", period: "day" }) }],
+      write: null },
+    { permission: "instagram_basic", token: "page",
+      reads: [
+          { name: "ig account fields", need: ["igId"], path: (t) => G(t), params: () => ({ fields: "id,username,media_count,followers_count" }) },
+          { name: "ig/media", need: ["igId"], path: (t) => G(t) + "/media", params: () => ({ fields: "id,timestamp", limit: 5 }) },
+          { name: "ig/stories", need: ["igId"], path: (t) => G(t) + "/stories", params: () => ({ fields: "id", limit: 5 }) }],
+      write: null },
+    { permission: "instagram_content_publish", token: "page", reads: [],
+      write: { need: ["igId", "igImageUrl", "igCaptions[]!"], calls: 2, run: async (t, k, api) => {
+          const made = await api.call({ step: "ig/media container POST", method: "POST", path: G(t) + "/media", params: { image_url: t.igImageUrl, caption: t.igCaptions[k % t.igCaptions.length] }, counted: false });
+          if (!made.ok) { return made; }
+          const cid = made.data && made.data.id ? String(made.data.id) : "";
+          if (!ID.test(cid)) { return api.fail("ig/media_publish POST", "container call answered without a usable id (0 ids returned)"); }
+          return api.call({ step: "ig/media_publish POST", method: "POST", path: G(t) + "/media_publish", params: { creation_id: cid }, counted: true });
+      } } },
+    { permission: "instagram_manage_messages", token: "page",
+      reads: [{ name: "page/conversations instagram", need: ["pageId"], path: (t) => P(t) + "/conversations", params: () => ({ platform: "instagram", fields: "id,updated_time", limit: 5 }) }],
+      write: { need: ["igId", "igsid", "dmMessages[]!"], calls: 1, run: async (t, k, api) =>
+          api.call({ step: "ig/messages POST", method: "POST", path: G(t) + "/messages", params: { recipient: { id: t.igsid }, message: { text: t.dmMessages[k % t.dmMessages.length] } }, counted: true }) } },
+    { permission: "instagram_manage_comments", token: "page",
+      reads: [
+          { name: "ig/tags", need: ["igId"], path: (t) => G(t) + "/tags", params: () => ({ fields: "id", limit: 5 }) },
+          { name: "ig media/comments", need: ["igMediaId"], path: (t) => "/" + t.igMediaId + "/comments", params: () => ({ fields: "id,text", limit: 5 }) }],
+      write: { need: ["igCommentIds[]", "replyMessages[]!"], calls: 1, run: async (t, k, api) =>
+          api.call({ step: "ig comment replies POST", method: "POST", path: "/" + t.igCommentIds[k % t.igCommentIds.length] + "/replies", params: { message: t.replyMessages[k % t.replyMessages.length] }, counted: true }) } },
+    { permission: "business_management", token: "user",
+      reads: [
+          { name: "me/businesses", need: [], path: () => "/me/businesses", params: () => ({ fields: "id,name", limit: 5 }) },
+          { name: "me fields", need: [], path: () => "/me", params: () => ({ fields: "id,name" }) },
+          { name: "business/owned_pages", need: ["businessPortfolioId"], optional: true, path: (t) => "/" + t.businessPortfolioId + "/owned_pages", params: () => ({ fields: "id,name", limit: 5 }) }],
+      write: null },
+    { permission: "instagram_manage_insights", token: "page",
+      reads: [
+          { name: "ig/insights reach", need: ["igId"], path: (t) => G(t) + "/insights", params: () => ({ metric: "reach", period: "day" }) },
+          { name: "ig/insights views", need: ["igId"], path: (t) => G(t) + "/insights", params: () => ({ metric: "views", period: "day", metric_type: "total_value" }) }],
+      write: null }
+];
+
+// ---- small helpers ---------------------------------------------------------------------------------------------------
+function parts(ms, zone) {
+    const f = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short" });
+    const o = {}; for (const p of f.formatToParts(new Date(ms))) { o[p.type] = p.value; }
+    return { date: o.year + "-" + o.month + "-" + o.day, time: (o.hour === "24" ? "00" : o.hour) + ":" + o.minute + ":" + o.second, zone: o.timeZoneName };
+}
+export function utcText(ms) { const p = parts(ms, "UTC"); return p.date + " " + p.time + " UTC"; }
+export function easternText(ms) { const p = parts(ms, "America/New_York"); return p.date + " " + p.time + " " + p.zone; }
+
+export function makeScrub(secrets) {
+    const list = secrets.filter((s) => typeof s === "string" && s.length >= 8);
+    return (text) => {
+        let t = String(text === undefined || text === null ? "" : text);
+        for (const s of list) { t = t.split(s).join("[token]"); }
+        return t.replace(/access_token=[^&\s"']+/gi, "access_token=[token]").replace(/Bearer\s+[A-Za-z0-9_\-.]+/g, "Bearer [token]").replace(/\bEA[A-Za-z0-9]{25,}\b/g, "[token]");
+    };
+}
+
+// ---- the counts: rebuilt from events (script) or loaded from the stored ledger (Worker) ---------------------------------
+export class Stats {
+    constructor() { this.stats = new Map(); }
+    stat(perm) {
+        if (!this.stats.has(perm)) { this.stats.set(perm, { made: 0, failed: 0, rOk: 0, wOk: 0, rMade: 0, wMade: 0, empty: 0, last: 0, blocked: null, lastFail: null, stepOk: {} }); }
+        return this.stats.get(perm);
+    }
+    apply(ev) {
+        if (ev.type === "call" && ev.permission && ev.permission !== "_setup") {
+            const s = this.stat(ev.permission);
+            s.made++; s.last = Math.max(s.last, ev.ts || 0); s.blocked = null;
+            s.stepOk[ev.step] = (s.stepOk[ev.step] || 0) + (ev.ok ? 1 : 0);
+            if (ev.kind === "read") { s.rMade++; }
+            if (ev.kind === "write" && ev.counted) { s.wMade++; }
+            if (ev.ok) { if (ev.counted && ev.kind === "read") { s.rOk++; } if (ev.counted && ev.kind === "write") { s.wOk++; } if (ev.empty) { s.empty++; } }
+            else { s.failed++; s.lastFail = ev; }
+        } else if (ev.type === "blocked" && ev.permission) { this.stat(ev.permission).blocked = ev.reason; }
+    }
+    dump() { const o = {}; for (const [k, v] of this.stats) { o[k] = v; } return o; }
+    load(o) { this.stats = new Map(); for (const k of Object.keys(o || {})) { this.stats.set(k, Object.assign(this.stat(k), o[k])); } }
+}
+
+export function required(p) { return { r: p.reads.length ? READS_REQUIRED : 0, w: p.write ? WRITES_REQUIRED : 0 }; }
+export function isDone(led, p) { const s = led.stat(p.permission), q = required(p); return s.rOk >= q.r && s.wOk >= q.w; }
+export function stateOf(led, p) {
+    const s = led.stat(p.permission);
+    let state = isDone(led, p) ? "DONE" : s.blocked ? "BLOCKED" : s.made ? "PARTIAL" : "NOT STARTED";
+    if (s.made >= 5 && s.failed / s.made > 0.05) { state += " F>5%"; }
+    if (s.empty) { state += " EMPTY:" + s.empty; }
+    return state;
+}
+
+export function table(led) {
+    const lines = [];
+    const head = "PERMISSION                  REQ      DONE     MADE FAIL  LAST CALL (UTC | ET)          STATE";
+    lines.push(head, "-".repeat(head.length));
+    const notes = [];
+    for (const p of PLAN) {
+        const s = led.stat(p.permission), q = required(p);
+        const f = (r, w) => (r ? r + "r" : "") + (r && w ? "+" : "") + (w ? w + "w" : "");
+        const state = stateOf(led, p);
+        const last = s.last ? new Date(s.last).toISOString().slice(5, 16).replace("T", " ") + " | " + easternText(s.last).slice(5, 16) : "-";
+        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(s.rOk, s.wOk).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(29) + state);
+        if (s.blocked) { notes.push(p.permission + ": " + s.blocked); }
+        else if (s.lastFail && !isDone(led, p)) { notes.push(p.permission + ": last failure code " + s.lastFail.errorCode + ", " + s.lastFail.errorMessage); }
+    }
+    const done = PLAN.filter((p) => isDone(led, p)).length;
+    lines.push("", done + " of " + PLAN.length + " permissions at the full count. Only the ledger says so, never the Meta page.");
+    for (const n of notes) { lines.push("  " + n.slice(0, 200)); }
+    return lines.join("\n");
+}
+
+// One line per permission for JSON answers (no token, no raw Meta body).
+export function summaryRows(led) {
+    return PLAN.map((p) => {
+        const s = led.stat(p.permission), q = required(p), lf = s.lastFail;
+        return {
+            permission: p.permission, required_reads: q.r, required_writes: q.w, done_reads: s.rOk, done_writes: s.wOk, calls_made: s.made, failures: s.failed,
+            done: isDone(led, p), state: stateOf(led, p), blocked: s.blocked || null,
+            last_call_utc: s.last ? utcText(s.last) : null, last_call_eastern: s.last ? easternText(s.last) : null,
+            last_failure: lf ? { step: lf.step, method: lf.method, endpoint: lf.endpoint, http_status: lf.httpStatus, meta_code: lf.errorCode, meta_subcode: lf.errorSubcode || null, meta_type: lf.errorType || null, message: lf.errorMessage, fbtrace: lf.fbtrace || null, at_utc: lf.tsUtc, at_eastern: lf.tsEastern } : null
+        };
+    });
+}
+
+// ---- one Graph call ----------------------------------------------------------------------------------------------------
+function errOf(status, e) { return { ok: false, status, code: typeof e.code === "number" ? e.code : null, subcode: e.error_subcode || null, type: e.type || null, trace: e.fbtrace_id || null, message: String(e.message || "no message") }; }
+// ctx: { base, fetch, timeoutMs }. The token goes only in the Authorization header, never in an address.
+export async function graph(ctx, token, method, pth, params) {
+    if (!/^\/[A-Za-z0-9_.\-\/]+$/.test(pth) || pth.includes("..") || pth.includes("//")) { return { ok: false, status: 0, code: null, message: "bad path" }; }
+    let url = ctx.base + pth;
+    const init = { method, headers: { Authorization: "Bearer " + token } };
+    if (method === "GET") {
+        const q = new URLSearchParams(); for (const k of Object.keys(params || {})) { q.set(k, String(params[k])); }
+        const qs = q.toString(); if (qs) { url += "?" + qs; }
+    } else { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(params || {}); }
+    const ctl = new AbortController(); init.signal = ctl.signal;
+    const timer = setTimeout(() => ctl.abort(), ctx.timeoutMs || 15000);
+    try {
+        const res = await ctx.fetch(url, init);
+        let body = null; try { body = await res.json(); } catch (e) { body = null; }
+        if (res.ok && body && typeof body === "object" && !body.error) {
+            if (method !== "GET" && body.success === false) { return { ok: false, status: res.status, code: null, message: "Meta answered success:false" }; }
+            if (method !== "GET" && body.success !== true && !body.id && !body.message_id) { return { ok: false, status: res.status, code: null, message: "write answered without success or id (keys: " + Object.keys(body).join(",") + ")" }; }
+            return { ok: true, status: res.status, data: body };
+        }
+        if (res.ok && !(body && body.error)) { return { ok: false, status: res.status, code: null, message: "unreadable answer (HTTP " + res.status + " with no JSON object)" }; }
+        return body && body.error ? errOf(res.status, body.error) : { ok: false, status: res.status, code: null, message: "HTTP " + res.status + " with no Meta error body" };
+    } catch (e) {
+        return { ok: false, status: 0, code: null, message: "network: " + (e && e.name === "AbortError" ? "timeout" : (e && e.message) || "failed") };
+    } finally { clearTimeout(timer); }
+}
+
+// ---- targets -----------------------------------------------------------------------------------------------------------
+export function checkNeeds(p, part, t, remaining) {
+    const missing = [];
+    const steps = part === "read" ? p.reads.filter((s) => !s.optional || s.need.every((k) => t[k])) : [p.write];
+    for (const s of steps) {
+        for (const n of s.need) {
+            const key = n.replace(/\[\]!?$/, "");
+            if (n.endsWith("[]!")) { if (!Array.isArray(t[key]) || t[key].length < remaining) { missing.push(key + " (needs " + remaining + " texts, has " + (Array.isArray(t[key]) ? t[key].length : 0) + ")"); } }
+            else if (n.endsWith("[]")) { if (!Array.isArray(t[key]) || !t[key].length) { missing.push(key + " (needs at least 1)"); } }
+            else if (!t[n]) { missing.push(n); }
+        }
+    }
+    return missing;
+}
+
+export function validateTargets(t) {
+    const idKeys = ["pageId", "igId", "testPostId", "igMediaId", "pagePsid", "igsid", "businessPortfolioId"];
+    for (const k of idKeys) { if (t[k] !== undefined && (typeof t[k] !== "string" || !ID.test(t[k]))) { return k + " is not a plain numeric id"; } }
+    for (const k of ["pageCommentIds", "igCommentIds"]) { if (t[k] !== undefined && (!Array.isArray(t[k]) || !t[k].every((x) => typeof x === "string" && ID.test(x)))) { return k + " must be a list of numeric ids"; } }
+    for (const k of ["postMessages", "replyMessages", "dmMessages", "igCaptions"]) { if (t[k] !== undefined && (!Array.isArray(t[k]) || !t[k].every((x) => typeof x === "string" && x.trim() && x.length <= 2000))) { return k + " must be a list of non empty texts"; } }
+    if (t.igImageUrl !== undefined && !/^https:\/\/[^\s]+$/.test(String(t.igImageUrl))) { return "igImageUrl must be an https address"; }
+    if (!t.pageId) { return "pageId is missing"; }
+    return null;
+}
+
+// ---- the engine: the same loop for the script and the Worker -------------------------------------------------------------
+// x = { led, targets, tokens: { page, user }, writesOn, only, limit, moreFailures, ctx, scrub, err(line), pause(), sleep(ms), rateBackoffMs,
+//       rateStop (Worker: stop a permission at the first rate limit instead of sleeping),
+//       budget: { calls, writes } (Worker: graph calls and writes this request may still make; absent in the script),
+//       afterCall(kind) (Worker: save the ledger every few calls and after each write) }
+// Returns { problems, paused }. paused is a sentence when the request budget stopped the run early (run it again), else null.
+export async function runPermissions(x) {
+    const { led, targets, tokens, scrub, ctx } = x;
+    const problems = [];
+    let paused = null;
+    for (const p of PLAN) {
+        if (x.only && !x.only.includes(p.permission)) { continue; }
+        if (paused) { break; }
+        if (isDone(led, p)) { continue; }
+        const s = led.stat(p.permission), q = required(p);
+        const tokenKind = p.token === "user" && tokens.user ? "user" : "page";
+        const token = tokenKind === "user" ? tokens.user : tokens.page;
+        if (s.failed >= MAX_FAILURES_PER_PERMISSION && !x.moreFailures) {
+            const why = s.failed + " failures already in the ledger (cap " + MAX_FAILURES_PER_PERMISSION + "); read them, fix the cause, then allow more failures";
+            led.add({ type: "blocked", permission: p.permission, reason: why }); problems.push(p.permission + ": " + why); continue;
+        }
+        let thisRun = 0, consecutive = 0, rateHits = 0, stop = null;
+        for (const kind of ["read", "write"]) {
+            const need = kind === "read" ? q.r - s.rOk : q.w - s.wOk;
+            if (need <= 0) { continue; }
+            if (kind === "write" && !x.writesOn) {
+                stop = "writes not enabled (needs writes on and writesApproved true in the targets); " + need + " writes not made"; break;
+            }
+            const missing = checkNeeds(p, kind, targets, need);
+            if (missing.length) { stop = "targets are missing: " + missing.join(", "); break; }
+            const steps = p.reads.filter((st) => !st.optional || st.need.every((k) => targets[k]));
+            const api = {
+                last: "",
+                fail: (step, message) => { api.last = step; x.err("FAIL " + p.permission + " [" + step + "] " + scrub(message) + " | made " + led.stat(p.permission).made + ", failed " + (led.stat(p.permission).failed + 1)); led.add({ type: "call", permission: p.permission, kind, counted: true, step, method: "-", endpoint: "-", tokenKind, ok: false, httpStatus: 0, errorCode: null, errorMessage: message }); return { ok: false, status: 0, code: null, message }; },
+                call: async ({ step, method, path: pth, params, counted }) => {
+                    api.last = step;
+                    if (x.budget) {
+                        if (x.budget.calls <= 0) { return { ok: false, budget: true, status: 0, code: null, message: "the call budget of this request is used" }; }
+                        x.budget.calls--;
+                    }
+                    const r = await graph(ctx, token, method, pth, params);
+                    let items = null, empty = false;
+                    if (r.ok && Array.isArray(r.data.data)) { items = r.data.data.length; empty = items === 0 && method === "GET"; }
+                    const query = method === "GET" && Object.keys(params).length ? "?" + new URLSearchParams(params).toString() : "";
+                    led.add({ type: "call", permission: p.permission, kind, counted: !!counted, step, method, endpoint: pth + query, paramKeys: method === "GET" ? undefined : Object.keys(params), tokenKind, app: LEAD_SYNC_APP_ID,
+                        ok: r.ok, httpStatus: r.status, items, empty, errorCode: r.ok ? null : r.code, errorSubcode: r.ok ? null : r.subcode || null, errorType: r.ok ? null : r.type || null, fbtrace: r.ok ? null : r.trace || null, errorMessage: r.ok ? null : r.message });
+                    if (!r.ok) { const st = led.stat(p.permission); x.err("FAIL " + p.permission + " [" + step + "] " + method + " " + pth + " -> HTTP " + r.status + " code " + r.code + ": " + scrub(r.message) + " | made " + st.made + ", failed " + st.failed); }
+                    else if (empty) { x.err("EMPTY " + p.permission + " [" + step + "] " + method + " " + pth + " answered 0 items (call accepted by Meta, but check the account has content)"); }
+                    await x.pause();
+                    return r;
+                }
+            };
+            while ((kind === "read" ? q.r - s.rOk : q.w - s.wOk) > 0) {
+                if (x.limit && thisRun >= x.limit) { stop = "paused at the limit of " + x.limit + " counted calls per permission"; break; }
+                if (x.budget) {
+                    const perWrite = p.write && p.write.calls ? p.write.calls : 1;
+                    if (x.budget.calls < (kind === "write" ? perWrite : 1) || (kind === "write" && x.budget.writes <= 0)) {
+                        paused = "paused: this request's budget is used (" + (kind === "write" && x.budget.writes <= 0 ? "writes" : "calls") + "); run it again to continue from the ledger";
+                        stop = paused; break;
+                    }
+                    if (kind === "write") { x.budget.writes--; }
+                }
+                const k = kind === "read" ? s.rMade : s.wMade;
+                const r = kind === "read"
+                    ? await api.call({ step: steps[k % steps.length].name, method: "GET", path: steps[k % steps.length].path(targets), params: steps[k % steps.length].params(targets), counted: true })
+                    : await p.write.run(targets, k, api);
+                thisRun++;
+                if (x.afterCall) { await x.afterCall(kind); }
+                if (r.budget) { paused = "paused: this request's call budget is used; run it again to continue from the ledger"; stop = paused; break; }
+                if (r.ok) { consecutive = 0; rateHits = 0; continue; }
+                if (RATE_LIMIT_CODES.has(r.code)) {
+                    rateHits++;
+                    const st = led.stat(p.permission);
+                    if (x.rateStop) { stop = "rate limited (step \"" + api.last + "\", HTTP " + r.status + " code " + r.code + "); made " + st.made + ", failed " + st.failed + "; wait a few minutes, then run again"; break; }
+                    if (rateHits > 3 || (st.failed >= MAX_FAILURES_PER_PERMISSION && !x.moreFailures)) { stop = "rate limited (step \"" + api.last + "\", HTTP " + r.status + " code " + r.code + "); made " + st.made + ", failed " + st.failed; break; }
+                    await x.sleep(x.rateBackoffMs === undefined ? 30000 * Math.pow(2, rateHits - 1) : x.rateBackoffMs); continue;
+                }
+                if (kind === "write" && r.status === 0 && /^network:/.test(String(r.message))) { const st = led.stat(p.permission); stop = "a write's outcome is UNKNOWN (step \"" + api.last + "\": " + scrub(r.message).slice(0, 100) + "); it may have been posted. Check the test account by hand before running again; made " + st.made + ", failed " + st.failed; break; }
+                consecutive++;
+                if (!led.stat(p.permission).stepOk[api.last]) { const st = led.stat(p.permission); stop = "step \"" + api.last + "\" failed and has never succeeded (HTTP " + r.status + " code " + r.code + "); stopped so errors are not piled up; made " + st.made + ", failed " + st.failed; break; }
+                if (consecutive >= 2) { stop = "2 failures in a row (last HTTP " + r.status + " code " + r.code + ")"; break; }
+                if (led.stat(p.permission).failed >= MAX_FAILURES_PER_PERMISSION && !x.moreFailures) { stop = "reached " + MAX_FAILURES_PER_PERMISSION + " failures"; break; }
+            }
+            if (stop) { break; }
+        }
+        if (stop) {
+            if (stop.startsWith("paused")) { led.add({ type: "note", permission: p.permission, note: stop }); }
+            else { led.add({ type: "blocked", permission: p.permission, reason: stop }); problems.push(p.permission + ": " + stop); }
+        }
+    }
+    return { problems, paused };
+}

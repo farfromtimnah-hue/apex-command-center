@@ -27,7 +27,8 @@ var PHONE_WORDS = {
     badge: "Dock badge", badgeDot: "Gold dot", badgeNumber: "Number", days: "{n} days", offWord: "Off", save: "Save",
     addonOffTitle: "Add phone answering", addonOffBody: "Ask Apex to turn this on",
     unknownWhat: "Not recorded", noSummary: "No summary yet.", phoneCall: "Phone call", callsNoneLead: "No calls for this customer.",
-    emptyFiltered: "No calls match this filter or search. 0 came back.", noSignIn: "You are not signed in.", more: "Show more", callerNumber: "Caller", when: "When"
+    emptyFiltered: "No calls match this filter or search. 0 came back.", noSignIn: "You are not signed in.", more: "Show more", callerNumber: "Caller", when: "When",
+    lookupFailed: "Caller ending {last4} (customer lookup failed)", notAvailableNow: "Not available yet"
   },
   pt: {
     title: "Chamadas", chipAll: "Todas", chipNeeds: "Precisa de você", chipAi: "Atendida pela IA", chipVoicemail: "Correio", chipNew: "Novos leads", chipSpam: "Spam",
@@ -49,7 +50,8 @@ var PHONE_WORDS = {
     badge: "Aviso no menu", badgeDot: "Ponto dourado", badgeNumber: "Número", days: "{n} dias", offWord: "Desligado", save: "Salvar",
     addonOffTitle: "Adicionar atendimento por telefone", addonOffBody: "Peça ao Apex para ativar",
     unknownWhat: "Não registrado", noSummary: "Nenhum resumo ainda.", phoneCall: "Ligação", callsNoneLead: "Nenhuma chamada para este cliente.",
-    emptyFiltered: "Nenhuma chamada combina com este filtro ou busca. Vieram 0.", noSignIn: "Você não está conectado.", more: "Mostrar mais", callerNumber: "Quem ligou", when: "Quando"
+    emptyFiltered: "Nenhuma chamada combina com este filtro ou busca. Vieram 0.", noSignIn: "Você não está conectado.", more: "Mostrar mais", callerNumber: "Quem ligou", when: "Quando",
+    lookupFailed: "Quem ligou, final {last4} (busca do cliente falhou)", notAvailableNow: "Ainda não disponível"
   }
 };
 var PHONE_WEEKDAYS = {
@@ -173,6 +175,8 @@ function phoneQueryString(obj) {
 // "Maria · Contract · Tampa", "New caller · 4117", "Private number".
 function phoneCallerLine(c, lang) {
   if (c.lead_match === "private") { return phoneT("privateNumber", lang); }
+  // The customer lookup failed: the caller may be a known customer, so never say "New caller".
+  if (c.lead_match === "lookup_failed") { return phoneFill(phoneT("lookupFailed", lang), { last4: c.caller_last4 || "----" }); }
   if (c.name_snap) {
     return [c.name_snap, c.stage_snap, c.town_snap].filter(function (x) { return !!x; }).join(" \u00b7 ");
   }
@@ -230,4 +234,10 @@ function phoneErrorDetail(route, status, serverMessage) {
 // The one line of a customer's card history: "Phone call" (or "Ligação"), the time, and the summary when there is one.
 function phoneHistoryLine(c, lang) {
   return { label: phoneT("phoneCall", lang), summary: c.summary ? phoneUnescape(c.summary) : "" };
+}
+
+// The "Promised" line: a stored UTC time becomes "MM/DD/YYYY 2:00 PM" in the business's zone; words that are not a time are shown as they are.
+function phonePromisedText(v, tz) {
+  var d = phoneDateLocal(v, tz), t = phoneTimeLocal(v, tz);
+  return d && t && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(String(v)) ? d + " " + t : String(v == null ? "" : v);
 }

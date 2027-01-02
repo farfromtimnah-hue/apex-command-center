@@ -50,7 +50,10 @@ function mkDb() {
     all: async () => { await hook(sql); stats.reads++; return { results: raw.prepare(sql).all(...args).map((r) => Object.assign({}, r)) }; },
     run: async () => { await hook(sql); stats.writes++; const r = raw.prepare(sql).run(...args); stats.rows += Number(r.changes); return { meta: { changes: Number(r.changes) } }; }
   });
-  const DB = { prepare: (sql) => prep(sql, []), batch: async (st) => { const out = []; for (const s of st) { out.push(await s.run()); } return out; } };
+  const DB = { prepare: (sql) => prep(sql, []), batch: async (st) => {
+    raw.exec("BEGIN"); const out = [];
+    try { for (const s of st) { out.push(await s.run()); } raw.exec("COMMIT"); return out; } catch (e) { raw.exec("ROLLBACK"); throw e; }
+  } };
   return { DB, raw, stats, q: (sql, ...a) => raw.prepare(sql).all(...a).map((r) => Object.assign({}, r)) };
 }
 
@@ -333,10 +336,12 @@ const totalRows = (w) => allTables.reduce((s, x) => s + w.count(x), 0);
   await w.call(2, OTHER); await w.status(2, "completed", 900);
   const u = world(); await u.call(1, MARIA); u.db.stats.failOn = /INSERT INTO phone_usage/;
   const ur = await u.status(1, "completed", 30);
-  t("K a usage write that fails is a 500 that names d1_usage_upsert and says the row was opened again", [ur.status, ur.text.indexOf("d1_usage_upsert") !== -1, ur.text.indexOf("reopened 1 row") !== -1, u.db.q("SELECT ended_at FROM phone_calls")[0].ended_at], [500, true, true, null]);
+  t("K a usage write that fails rolls the close back too (one batch): 500, names the step, nothing closed, nothing counted", [ur.status, ur.text.indexOf("d1_close_and_usage") !== -1, ur.text.indexOf("0 usage rows added") !== -1, u.db.q("SELECT ended_at FROM phone_calls")[0].ended_at, u.count("phone_usage")], [500, true, true, null, 0]);
   u.db.stats.failOn = null;
   const retry = await u.status(1, "completed", 30);
   t("K ... and Twilio's retry then closes it and counts the seconds once", [retry.status, u.db.q("SELECT seconds_total FROM phone_usage")[0].seconds_total], [200, 30]);
+  const again2 = await u.status(1, "completed", 30);
+  t("K ... a third post adds nothing (the counters only run when the close changed a row)", [u.db.q("SELECT seconds_total, calls FROM phone_usage")[0], u.db.q("SELECT n FROM phone_rate WHERE caller_key = '_minutes'")[0].n, again2.text.indexOf("already closed") !== -1], [{ seconds_total: 30, calls: 1 }, 30, true]);
   t("K a long call counts at most PHONE_MAX_CALL_SECONDS", w.db.q("SELECT billable_sec, duration_sec FROM phone_calls WHERE call_sid = ?", sid(2))[0], { billable_sec: 300, duration_sec: 900 });
 }
 
@@ -469,7 +474,9 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   await bad("audio keep days that are not in the list", { audio_keep_days: 45 }, "0 (off), 30, 90 or 180");
   await bad("an allowlist of 11 different numbers", { allowlist: Array.from({ length: 11 }, (_, i) => "+140755501" + String(i).padStart(2, "0")) }, "the most allowed is 10");
   await bad("an allowlist entry that is not a real US number", { allowlist: ["12345"] }, "not a real US number");
-  await bad("a body that changes nothing", { nothing: 1 }, "no setting");
+  await bad("an unknown field next to a valid one (nothing is saved)", { answering_on: 0, answring: 1 }, "unknown setting answring");
+  t("L ... and nothing was saved by that refused body", db.q("SELECT answering_on FROM phone_settings WHERE client_id = 'biz-a'")[0].answering_on, 1);
+  await bad("a body that changes nothing", { nothing: 1 }, "unknown setting nothing");
   {
     const ok = await put({ monthly_minutes_cap: 100, daily_call_cap: 10, rings_in_hours: 3, rings_after_hours: 0, work_hours: { days: [5, 1, 2], start: "08:00", end: "17:00" }, ring_outside_hours: 1, audio_keep_days: 30, languages: ["en", "pt"], overage_limit_cents: 2000, hand: "left" });
     const s = db.q("SELECT * FROM phone_settings WHERE client_id = 'biz-a'")[0];
@@ -480,7 +487,9 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
     const sw = await put({ answering_on: 0 });
     const s2 = db.q("SELECT * FROM phone_settings WHERE client_id = 'biz-a'")[0];
     t("L the Phone answering switch writes answering_on only", [sw.status, s2.answering_on, s2.rings_in_hours, s2.monthly_minutes_cap, s2.addon_on], [200, 0, 3, 100, 1]);
-    t("L settings put never touches phone_numbers, even when asked", [(await put({ answering_on: 1, numbers: [{ e164: "+18005550000" }], e164: "+18005550000", voice_enabled: 1 })).status, JSON.stringify(db.q("SELECT * FROM phone_numbers ORDER BY id"))], [200, numbersBefore]);
+    const byDesign = await put({ answering_on: 1, client_id: "biz-b", numbers: [{ e164: "+18005550000" }], e164: "+18005550000", voice_enabled: 1 });
+    t("L fields that name another business or the numbers are ignored by design and listed in the answer", byDesign.body.ignored, ["client_id", "numbers", "e164", "voice_enabled"]);
+    t("L settings put never touches phone_numbers, even when asked", [byDesign.status, JSON.stringify(db.q("SELECT * FROM phone_numbers ORDER BY id"))], [200, numbersBefore]);
     raw.prepare("UPDATE phone_numbers SET role = 'business' WHERE client_id = 'biz-a'").run();
     await bad("a test number list on a business number", { allowlist: ["+14075550142"] }, "test number only");
     raw.prepare("DELETE FROM phone_settings WHERE client_id = 'biz-a'").run();
@@ -542,7 +551,7 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   t("R a rate check that fails names d1_rate_check and writes no call row", [r.reason.indexOf("d1_rate_check") !== -1, calls(rc)], [true, 0]);
   const st = world(); await st.call(1, MARIA); st.db.stats.failOn = /UPDATE phone_calls SET status/;
   const sr = await st.status(1, "completed", 5);
-  t("R a status update that fails is a 500 that names d1_call_close", [sr.status, sr.text.indexOf("d1_call_close") !== -1], [500, true]);
+  t("R a status update that fails is a 500 that names d1_close_and_usage", [sr.status, sr.text.indexOf("d1_close_and_usage") !== -1], [500, true]);
   const tm = world(); tm.db.stats.delayMs = 200;
   r = await tm.call(1, MARIA, { timeoutMs: 40 });
   t("R a flow that runs past its time budget answers a fallback message and says which step was slow", [r.reason.indexOf("timeout at step") === 0, r.text.indexOf("could not take your call") !== -1, tm.logs.some((l) => l.indexOf("answered late") !== -1)], [true, true, true]);
@@ -560,12 +569,58 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   const w = world();
   await w.call(1, MARIA);
   const flags = JSON.parse(w.db.q("SELECT ai_flags_json FROM phone_calls")[0].ai_flags_json);
-  t("S the call row records the result of each step that ran before it was saved", Object.keys(flags.p1_steps), ["signature_check", "d1_number_lookup", "d1_rate_check", "d1_caller_lookup"]);
+  t("S the call row records the result of each step that ran before it was saved", Object.keys(flags.p1_steps), ["signature_check", "edge_limiter", "d1_number_lookup", "d1_rate_check", "d1_caller_lookup"]);
   has("S ... with its counts", flags.p1_steps.d1_rate_check, "hour 0/3");
   const last = w.logs[w.logs.length - 1];
   t("S the log line of a saved call names the insert and the counter write as well", [last.indexOf("d1_call_insert") !== -1, last.indexOf("d1_rate_bump") !== -1, last.indexOf("ok n=2") !== -1], [true, true, true]);
   const hdr = P.twimlResponse("x", "en", "caf\u00e9 problem \n next", 200).headers.get("X-Phone-Reason");
   t("S a reason with characters outside plain ASCII still makes a valid header", /^[\x20-\x7E]+$/.test(hdr), true);
+}
+
+// ================= quota, limiter, signature detail, time budget =================
+{
+  const w = world();
+  const before = w.db.stats.rows;
+  for (let i = 1; i <= 200; i++) { await w.call(i, "+1407555" + String(1000 + i)); }
+  const wrote = w.db.stats.rows - before;
+  t("F1 200 calls from 200 strangers write at most 51 rows (counter capped at 50 for the day, plus the one first-of-day event)", [wrote <= 51, w.db.q("SELECT n FROM phone_rate WHERE caller_key = '_refused'")[0].n, calls(w)], [true, 50, 0]);
+  has("F1 ... and past the cap the log says so with the cap", w.logs.join("\n"), "at its cap of 50");
+  has("F1 ... and the caller still hears the short message", (await w.call(999, "+14075559999")).text, "cannot take your call");
+}
+{
+  const w = world();
+  const r = await w.call(1, MARIA, { edgeLimited: async () => "absent" });
+  t("F2 a missing PHONE_LIMITER binding is logged and recorded, and the call goes on", [r.status, w.logs.some((l) => l.indexOf("PHONE_LIMITER is not on this Worker") !== -1), JSON.parse(w.db.q("SELECT ai_flags_json FROM phone_calls")[0].ai_flags_json).p1_steps.edge_limiter], [200, true, "absent"]);
+  const w2 = world();
+  await w2.call(1, MARIA, { edgeLimited: async () => "unreadable" });
+  t("F2 a limiter that answers without a success field is logged and recorded", [w2.logs.some((l) => l.indexOf("no success field") !== -1), JSON.parse(w2.db.q("SELECT ai_flags_json FROM phone_calls")[0].ai_flags_json).p1_steps.edge_limiter], [true, "unreadable"]);
+  const w3 = world();
+  await w3.call(1, MARIA, { edgeLimited: undefined });
+  t("F2 no limiter function at all is logged and recorded", [w3.logs.some((l) => l.indexOf("not set up on this Worker") !== -1), JSON.parse(w3.db.q("SELECT ai_flags_json FROM phone_calls")[0].ai_flags_json).p1_steps.edge_limiter], [true, "absent"]);
+  const real = new Function(fnSrc("phoneEdgeLimited") + "\nreturn phoneEdgeLimited;")();
+  t("F2 the real route helper says absent (no binding), unreadable (no success field), true or false", [await real({}, "k"), await real({ PHONE_LIMITER: { limit: async () => ({}) } }, "k"), await real({ PHONE_LIMITER: { limit: async () => ({ success: false }) } }, "k"), await real({ PHONE_LIMITER: { limit: async () => ({ success: true }) } }, "k")], ["absent", "unreadable", true, false]);
+}
+{
+  const w = world();
+  await w.call(1, MARIA, null, { sig: "AAAA", signUrl: URL_V });
+  const line = w.logs.find((l) => l.indexOf("signature check failed") !== -1) || "";
+  t("F3 a failed signature logs the address it checked, the field count and the header length", [line.indexOf("checked address https://apex-api.example/api/phone/voice") !== -1, line.indexOf("4 form fields") !== -1, line.indexOf("header present, 4 characters") !== -1], [true, true, true]);
+  t("F3 ... and never the key, the header value or a full number", [line.indexOf(KEY), line.indexOf("AAAA") !== -1 && /header value/.test(line), /\d{7,}/.test(line)], [-1, false, false]);
+  const q = world();
+  await P.handleVoice(mkReq(URL_V + "?hops=1&secret=abc", { CallSid: sid(1), From: MARIA, To: BIZ_NUMBER }, { noSig: true }), q.env, q.deps());
+  const ql = q.logs.find((l) => l.indexOf("signature check failed") !== -1) || "";
+  t("F3 ... a missing header says so, and query values are never written", [ql.indexOf("header missing") !== -1, ql.indexOf("abc"), ql.indexOf("query with 2 values") !== -1], [true, -1, true]);
+  const s2 = world();
+  await s2.status(1, "completed", 5, { sig: "BBBB" });
+  t("F3 the status route logs the same detail", s2.logs.some((l) => l.indexOf("phone status signature check failed") !== -1 && l.indexOf("checked address https://apex-api.example/api/phone/status") !== -1 && l.indexOf("3 form fields") !== -1), true);
+}
+{
+  const w = world(); w.db.stats.delayMs = 30;
+  const r = await w.call(1, MARIA, { timeoutMs: 50 });
+  await new Promise((res) => setTimeout(res, 900));
+  const txt = w.logs.join("\n");
+  t("F4 after the fallback message the flow never logs a saved call, says it stopped, and writes no call row", [r.reason.indexOf("timeout at step") === 0, txt.indexOf("phone voice logged") === -1, calls(w)], [true, true, 0]);
+  t("F4 ... and every later line says the fallback was already sent", w.logs.filter((l) => l.indexOf("answered late") === -1 && l.indexOf("stopped before d1_call_insert") !== -1).every((l) => l.indexOf("after the fallback message was already sent") !== -1) && txt.indexOf("stopped before d1_call_insert") !== -1, true);
 }
 
 // ================= M. No messages =================

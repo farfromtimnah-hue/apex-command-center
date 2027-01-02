@@ -71464,9 +71464,10 @@ async function handlePostTwilioInbound(request, env) {
 // The business always comes from the dialed number (webhook) or from the signed in session (owner routes), never from a body or a query.
 // ---------------------------------------------------------------------------
 async function phoneEdgeLimited(env, key) {
-    if (!env || !env.PHONE_LIMITER) { return false; }
+    if (!env || !env.PHONE_LIMITER) { return "absent"; }
     var r = await env.PHONE_LIMITER.limit({ key: key });
-    return !!r && r.success === false;
+    if (!r || typeof r.success !== "boolean") { return "unreadable"; }
+    return r.success === false;
 }
 
 async function handlePhoneVoice(request, env) {

@@ -239,9 +239,17 @@ async function bump(db, clientId, key, window) {
 }
 
 // One counter row per business per day for every refused call (never a new row per call). The first refusal of the day also logs one event.
+// Design (D1 writes are account wide): a flood of strangers must not become a flood of writes. The counter is written only while it is
+// below PHONE_REFUSAL_WRITES_MAX for the day; past that a refusal costs reads only and the log says the counter is at its cap.
+export const PHONE_REFUSAL_WRITES_MAX = 50;
 async function countRefusal(ctx, clientId, reason) {
   const day = utcDay(ctx.now);
   const before = await ctx.db.prepare("SELECT n FROM phone_rate WHERE client_id = ? AND caller_key = '_refused' AND window_start = ?").bind(clientId, day).first();
+  if (before && Number(before.n) >= PHONE_REFUSAL_WRITES_MAX) {
+    ctx.log("phone refusal counter is at its cap of " + PHONE_REFUSAL_WRITES_MAX + " for today, 0 rows written for this refused call");
+    ctx.steps.d1_refusal_counter = "at cap " + PHONE_REFUSAL_WRITES_MAX;
+    return;
+  }
   await bump(ctx.db, clientId, "_refused", day);
   if (!before || !Number(before.n)) {
     await ctx.db.prepare(
@@ -262,6 +270,14 @@ export async function insertCallRow(db, row) {
 
 // ---- the voice webhook -----------------------------------------------------------------------------------------------
 
+// What a failed signature check looked at, for the log only: the address (origin and path, never the query values), the number of form
+// fields, and the header (present or not, its length). Never the key, the header value or a phone number.
+function sigLogDetail(request, raw, header) {
+  let where = "an unreadable address";
+  try { const u = new URL(request.url); where = u.origin + u.pathname + (u.search ? " (query with " + u.searchParams.size + " values)" : ""); } catch (e) { where = "an unreadable address"; }
+  return "checked address " + where + ", " + Object.keys(parseTwilioForm(raw)).length + " form fields, header " + (header ? "present, " + header.length + " characters" : "missing");
+}
+
 function refuse(ctx, reason, detail) {
   ctx.log("phone voice refused (" + reason + "): " + detail);
   return twimlResponse(phoneMessage("neutral", "en"), "en", reason + ": " + detail);
@@ -274,11 +290,14 @@ export async function handleVoice(request, env, deps) {
     db: env && env.DB, now: deps.now ? deps.now() : new Date(), log: deps.log || ((m) => console.log(m)),
     uuid: deps.uuid || (() => crypto.randomUUID()), steps: {}, step: "start"
   };
+  const baseLog = ctx.log;
+  ctx.log = (m) => baseLog(ctx.timedOut ? m + " (after the fallback message was already sent to the caller)" : m);
   const budget = Number(deps.timeoutMs) || PHONE_RESPONSE_BUDGET_MS;
   let timer = null;
   const late = new Promise((resolve) => {
     timer = setTimeout(() => {
-      ctx.log("phone voice answered late: step " + ctx.step + " was still running after " + budget + " ms, answering with the fallback message (0 rows written by the timer)");
+      ctx.timedOut = true;
+      baseLog("phone voice answered late: step " + ctx.step + " was still running after " + budget + " ms, answering with the fallback message (0 rows written by the timer)");
       resolve(twimlResponse(phoneMessage("trouble", "en"), "en", "timeout at step " + ctx.step + " after " + budget + " ms"));
     }, budget);
   });
@@ -307,7 +326,7 @@ async function voiceFlow(request, env, deps, ctx) {
   ctx.step = "signature_check";
   const sig = await verifyVoiceSignature(request.url, raw, request.headers.get("X-Twilio-Signature") || "", env, deps.signatureFn);
   if (!sig.ok) {
-    ctx.log("phone voice signature check failed: " + sig.reason + " (0 database calls made)");
+    ctx.log("phone voice signature check failed: " + sig.reason + "; " + sigLogDetail(request, raw, request.headers.get("X-Twilio-Signature") || "") + " (0 database calls made)");
     return plainResponse("Forbidden: voice signature check failed: " + sig.reason + ".", 403);
   }
   ctx.steps.signature_check = "ok";
@@ -318,9 +337,17 @@ async function voiceFlow(request, env, deps, ctx) {
 
   // 2. The edge limiter (Workers Rate Limiting). Missing or failing means the request goes on; the table limits below still apply.
   ctx.step = "edge_limiter";
-  if (typeof deps.edgeLimited === "function") {
+  if (typeof deps.edgeLimited !== "function") {
+    ctx.log("phone edge limiter is not set up on this Worker (PHONE_LIMITER), going on with the table limits only");
+    ctx.steps.edge_limiter = "absent";
+  } else {
     let limited = false;
-    try { limited = await deps.edgeLimited(phoneKey(to) + ":" + key); }
+    try {
+      const r = await deps.edgeLimited(phoneKey(to) + ":" + key);
+      if (r === "absent") { ctx.log("phone edge limiter binding PHONE_LIMITER is not on this Worker, going on with the table limits only"); ctx.steps.edge_limiter = "absent"; }
+      else if (r === "unreadable") { ctx.log("phone edge limiter answered with no success field, going on with the table limits only"); ctx.steps.edge_limiter = "unreadable"; }
+      else { limited = r === true; ctx.steps.edge_limiter = "ok"; }
+    }
     catch (e) { ctx.log("phone edge limiter failed, going on (table limits still apply): " + shortErr(e)); ctx.steps.edge_limiter = "failed"; }
     if (limited) { return refuse(ctx, "edge_limited", "the edge limiter refused this caller for number ending " + last4(to)); }
   }
@@ -398,6 +425,10 @@ async function voiceFlow(request, env, deps, ctx) {
     ctx.steps.d1_caller_lookup = "ok match=" + who.lead_match;
   } catch (e) { who.lead_match = "lookup_failed"; }
 
+  if (ctx.timedOut) {
+    ctx.log("phone voice stopped before d1_call_insert: 0 rows written for this call");
+    return twimlResponse(phoneMessage("trouble", "en"), "en", "stopped after the time budget");
+  }
   // 10. The call row. ON CONFLICT DO NOTHING: a second request with the same CallSid inserts nothing.
   const id = ctx.uuid();
   let inserted = false;
@@ -443,7 +474,7 @@ export async function handleStatus(request, env, deps) {
   if (raw.length > PHONE_BODY_MAX) { return plainResponse("Body too large: " + raw.length + " characters.", 413); }
   const sig = await verifyVoiceSignature(request.url, raw, request.headers.get("X-Twilio-Signature") || "", env, deps.signatureFn);
   if (!sig.ok) {
-    ctx.log("phone status signature check failed: " + sig.reason + " (0 database calls made)");
+    ctx.log("phone status signature check failed: " + sig.reason + "; " + sigLogDetail(request, raw, request.headers.get("X-Twilio-Signature") || "") + " (0 database calls made)");
     return plainResponse("Forbidden: voice signature check failed: " + sig.reason + ".", 403);
   }
   const form = parseTwilioForm(raw);
@@ -463,23 +494,14 @@ export async function handleStatus(request, env, deps) {
   const dur = Math.max(0, parseInt(form.CallDuration || "0", 10) || 0);
   const billable = Math.min(dur, maxSec);
   try {
-    const closed = await runStep(ctx, "d1_call_close", () => closeCall(ctx.db, { id: row.id, clientId: row.client_id, status: final, duration: dur, billable, now: ctx.now }));
+    // One batch (one transaction): the close and the usage counters together, so a failure leaves nothing half done and Twilio's retry counts once.
+    const closed = await runStep(ctx, "d1_close_and_usage", () => closeAndCount(ctx.db, { id: row.id, clientId: row.client_id, status: final, duration: dur, billable, now: ctx.now }));
     if (!closed) {
       ctx.log("phone status: the call was already closed (0 rows updated), usage not added again");
       return plainResponse("Ignored: the call was already closed (0 rows updated, usage not added again).", 200);
     }
-    try {
-      await runStep(ctx, "d1_usage_upsert", () => upsertUsage(ctx.db, { clientId: row.client_id, now: ctx.now, seconds: billable }));
-    } catch (eUsage) {
-      // The row was closed but its seconds were not counted. Open it again so Twilio's retry counts them once.
-      let reopened = "not reopened";
-      try { const u = await ctx.db.prepare("UPDATE phone_calls SET ended_at = NULL WHERE id = ? AND client_id = ?").bind(row.id, row.client_id).run(); reopened = "reopened " + ((u.meta || {}).changes || 0) + " row"; }
-      catch (eReopen) { reopened = "could not reopen: " + shortErr(eReopen); }
-      ctx.log("phone status: the usage write failed, " + reopened + " (0 usage rows added)");
-      return plainResponse(eUsage.message + " (" + reopened + ", 0 usage rows added).", 500);
-    }
-  } catch (e) { return plainResponse(e.message + ".", 500); }
-  ctx.log("phone status: call closed as " + final + ", " + billable + " billable seconds, usage added (3 rows written)");
+  } catch (e) { return plainResponse(e.message + " (nothing was closed, 0 usage rows added).", 500); }
+  ctx.log("phone status: call closed as " + final + ", " + billable + " billable seconds, usage added (3 rows written in one batch)");
   return plainResponse("OK: closed as " + final + ".", 200);
 }
 
@@ -489,6 +511,22 @@ export async function closeCall(db, o) {
     "UPDATE phone_calls SET status = ?, duration_sec = ?, billable_sec = ?, ended_at = ? WHERE id = ? AND client_id = ? AND ended_at IS NULL"
   ).bind(o.status, o.duration, o.billable, sqlStamp(o.now), o.id, o.clientId).run();
   return !!(r && r.meta && r.meta.changes === 1);
+}
+
+// Close the row and add its seconds in ONE batch. The two usage statements run only when the close changed a row (changes() is 1), so a
+// repeated status adds nothing. Returns true when this request closed the call.
+export async function closeAndCount(db, o) {
+  const month = utcMonth(o.now), day = utcDay(o.now);
+  const stmts = [
+    db.prepare("UPDATE phone_calls SET status = ?, duration_sec = ?, billable_sec = ?, ended_at = ? WHERE id = ? AND client_id = ? AND ended_at IS NULL")
+      .bind(o.status, o.duration, o.billable, sqlStamp(o.now), o.id, o.clientId),
+    db.prepare("INSERT INTO phone_usage (client_id, month, calls, seconds_total) SELECT ?, ?, 1, ? WHERE changes() = 1 " +
+      "ON CONFLICT (client_id, month) DO UPDATE SET calls = calls + 1, seconds_total = seconds_total + excluded.seconds_total").bind(o.clientId, month, o.billable),
+    db.prepare("INSERT INTO phone_rate (client_id, caller_key, window_start, n) SELECT '_all', '_minutes', ?, ? WHERE changes() = 1 " +
+      "ON CONFLICT (client_id, caller_key, window_start) DO UPDATE SET n = n + excluded.n").bind(day, o.billable)
+  ];
+  const res = typeof db.batch === "function" ? await db.batch(stmts) : [await stmts[0].run(), await stmts[1].run(), await stmts[2].run()];
+  return !!(res && res[0] && res[0].meta && res[0].meta.changes === 1);
 }
 
 // The month's usage for the business and the day's seconds of every business (the global minutes stop).
@@ -760,6 +798,13 @@ export async function apiSettingsPut(ctx, body) {
   if (!ctx.owner) { return fail(403, route + ": only the owner can change phone settings (0 settings rows changed)."); }
   if (isOff(ctx)) { return fail(403, route + ": the phone add-on is not available for this business yet (0 settings rows changed)."); }
   if (!body || typeof body !== "object" || Array.isArray(body)) { return fail(400, route + ": the body must be a JSON object (0 fields came in, 0 settings rows changed)."); }
+  const KNOWN = ["answering_on", "ring_outside_hours", "show_number_badge", "rings_in_hours", "rings_after_hours", "audio_keep_days", "transcript_keep_days", "overage_limit_cents",
+    "monthly_minutes_cap", "daily_call_cap", "work_hours", "languages", "allowlist", "hand", "addon_on"];
+  // Fields that try to name another business or touch the phone numbers are ignored by design (the business is the session's; numbers are Apex's) and listed in the answer.
+  const BY_DESIGN = ["client_id", "numbers", "e164", "voice_enabled"];
+  const unknown = Object.keys(body).filter((k) => KNOWN.indexOf(k) === -1 && BY_DESIGN.indexOf(k) === -1);
+  if (unknown.length) { return fail(400, route + ": unknown setting " + unknown.slice(0, 5).join(", ") + " (" + unknown.length + " of " + Object.keys(body).length + " fields not known, 0 settings rows changed)."); }
+  const ignored = Object.keys(body).filter((k) => BY_DESIGN.indexOf(k) !== -1);
   if (Object.prototype.hasOwnProperty.call(body, "addon_on")) { return fail(400, route + ": addon_on cannot be changed here. Only Apex turns the phone add-on on (0 settings rows changed)."); }
   let cur = null;
   try { cur = await ctx.db.prepare("SELECT * FROM phone_settings WHERE client_id = ?").bind(ctx.clientId).first(); }
@@ -822,5 +867,5 @@ export async function apiSettingsPut(ctx, body) {
       await ctx.db.prepare("INSERT INTO phone_user_prefs (user_email, client_id, hand) VALUES (?, ?, ?) ON CONFLICT (user_email, client_id) DO UPDATE SET hand = excluded.hand").bind(ctx.email, ctx.clientId, hand).run();
     }
   } catch (e) { ctx.log("phone d1_settings_update failed: " + shortErr(e)); return fail(500, route + " failed at d1_settings_update: " + shortErr(e) + " (0 settings rows changed)."); }
-  return { status: 200, body: { ok: true, changed: sets.length + (hand ? 1 : 0) } };
+  return { status: 200, body: { ok: true, changed: sets.length + (hand ? 1 : 0), ignored } };
 }

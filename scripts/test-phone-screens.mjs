@@ -144,6 +144,10 @@ t("the portal has the two empty panels the tabs show in", [portal.indexOf('id="t
 t("nav.js has a phone icon in the same style", /type === "phone"[\s\S]{0,120}<path d="M22 16\.92/.test(read("nav.js")), true);
 t("the portal loads phone-logic.js before lead-card.js", portal.indexOf("phone-logic.js") > 0 && portal.indexOf("phone-logic.js") < portal.indexOf("lead-card.js"), true);
 
+// ---- F7, F8, F10 ----
+t("F7 the Promised line shows a stored time as MM/DD/YYYY and 12 hour time in the business's zone, and leaves plain words alone", [L.phonePromisedText("2027-03-29 18:00:00", "America/New_York"), L.phonePromisedText("2027-03-29T18:00:00Z", "America/New_York"), L.phonePromisedText("tomorrow morning", "America/New_York"), L.phonePromisedText(null, "x")], ["03/29/2027 2:00 PM", "03/29/2027 2:00 PM", "tomorrow morning", ""]);
+t("F7 phone.js passes the promised value through that function", js.indexOf('phonePromisedText(c.callback_promised_for, st.tz)') > 0, true);
+t("F8 a failed customer lookup is never shown as a new caller, in both languages", [L.phoneCallerLine({ lead_match: "lookup_failed", caller_last4: "4117" }, "en"), L.phoneCallerLine({ lead_match: "lookup_failed", caller_last4: "4117" }, "pt")], ["Caller ending 4117 (customer lookup failed)", "Quem ligou, final 4117 (busca do cliente falhou)"]);
 // ---- the customer card: no request while the add-on is off ----
 {
   const lc = read("lead-card.js");
@@ -284,5 +288,13 @@ const detail = { call: { id: "c1", started_at: "2027-01-05 19:35:00", duration_s
   t("page: a refused save says so, with the call, the status and the reason", [msg.indexOf("Could not save.") >= 0, msg.indexOf("PUT /api/phone/settings answered 400") >= 0, msg.indexOf("0 settings rows changed") >= 0], [true, true, true]);
 }
 
+{
+  const se = await runPage("settings", "en", { "GET /api/phone/settings": () => ({ status: 200, body: settingsOn }) });
+  const rows = se.document.getElementById("phSettings").querySelectorAll(".ph-srow");
+  const find = (w) => rows.filter((r) => r.textContent.indexOf(w) === 0)[0];
+  t("F10 ring, sound, transcript and ring count rows say Not available yet and have no control", ["Ring my phone after hours", "Keep call sound", "Keep transcripts", "Rings in work hours", "Rings after hours"].map((w) => { const r = find(w); return [r.textContent.indexOf("Not available yet") !== -1, r.querySelectorAll("select").length + r.querySelectorAll(".ph-seg").length]; }), [[true, 0], [true, 0], [true, 0], [true, 0], [true, 0]]);
+  t("F10 the row still shows the saved value as a line under its name", [find("Keep call sound").textContent.indexOf("90 days") !== -1, find("Keep transcripts").textContent.indexOf("365 days") !== -1], [true, true]);
+  t("F10 the settings that do work keep their controls (answering, spend limit)", [find("Phone answering").querySelectorAll(".ph-seg").length, find("Spend limit").querySelectorAll("input").length], [1, 1]);
+}
 console.log("\n" + passes + " passed, " + fails + " failed");
 process.exit(fails ? 1 : 0);

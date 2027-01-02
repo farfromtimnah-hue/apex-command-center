@@ -254,7 +254,7 @@
     var summary = c.summary ? phoneUnescape(c.summary) : (c.answered_by === "ai" ? T("summaryPending") : T("noSummary"));
     card.appendChild(block(T("summary"), summary));
     card.appendChild(block(T("whatWant"), c.their_words ? phoneUnescape(c.their_words) : T("unknownWhat")));
-    if (c.callback_promised_for) { card.appendChild(block(T("promised"), c.callback_promised_for)); }
+    if (c.callback_promised_for) { card.appendChild(block(T("promised"), phonePromisedText(c.callback_promised_for, st.tz))); }
     if (c.transcript) { card.appendChild(block(T("transcript"), phoneUnescape(c.transcript))); }
 
     var acts = el("div", "ph-actions");
@@ -402,12 +402,10 @@
     r.val.appendChild(btn(T("workHours"), "lv-link", function () { renderHoursEditor(); }));
     card.appendChild(r.row);
 
-    r = row("ringAfter"); r.val.appendChild(onOff(s.ring_outside_hours, "ring_outside_hours")); card.appendChild(r.row);
+    r = row("ringAfter", s.ring_outside_hours ? T("on") : T("off")); r.val.appendChild(el("span", "lv-quiet", T("notAvailableNow"))); card.appendChild(r.row);
 
     r = row("keepSound", phoneKeepText(s.audio_keep_days, lang));
-    r.val.appendChild(pick([30, 90, 180, 0].map(function (d) { return { value: d, label: phoneKeepText(d, lang) }; }), s.audio_keep_days, function (v) {
-      put({ audio_keep_days: Number(v) }).then(reloadSettings);
-    }, T("keepSound")));
+    r.val.appendChild(el("span", "lv-quiet", T("notAvailableNow")));
     card.appendChild(r.row);
 
     if (s.number_role === "test") {
@@ -458,9 +456,8 @@
 
     // Settings the approved mockup does not show (listed in the report): rings, languages, transcripts, hand, dock badge.
     var more = el("div", "content-card");
-    var ringOpts = [0, 1, 2, 3, 4, 5].map(function (n) { return { value: n, label: String(n) }; });
-    r = row("ringsIn"); r.val.appendChild(pick(ringOpts, s.rings_in_hours, function (v) { put({ rings_in_hours: Number(v) }).then(reloadSettings); }, T("ringsIn"))); more.appendChild(r.row);
-    r = row("ringsAfter"); r.val.appendChild(pick(ringOpts, s.rings_after_hours, function (v) { put({ rings_after_hours: Number(v) }).then(reloadSettings); }, T("ringsAfter"))); more.appendChild(r.row);
+    r = row("ringsIn", String(s.rings_in_hours)); r.val.appendChild(el("span", "lv-quiet", T("notAvailableNow"))); more.appendChild(r.row);
+    r = row("ringsAfter", String(s.rings_after_hours)); r.val.appendChild(el("span", "lv-quiet", T("notAvailableNow"))); more.appendChild(r.row);
     r = row("languages");
     [["en", "English"], ["pt", "Português"], ["es", "Español"]].forEach(function (l) {
       var on = (s.languages || []).indexOf(l[0]) !== -1;
@@ -474,9 +471,7 @@
     });
     more.appendChild(r.row);
     r = row("keepTranscripts", phoneKeepText(s.transcript_keep_days, lang));
-    r.val.appendChild(pick([30, 90, 180, 365].map(function (d) { return { value: d, label: phoneKeepText(d, lang) }; }), s.transcript_keep_days, function (v) {
-      put({ transcript_keep_days: Number(v) }).then(reloadSettings);
-    }, T("keepTranscripts")));
+    r.val.appendChild(el("span", "lv-quiet", T("notAvailableNow")));
     more.appendChild(r.row);
     r = row("hand");
     r.val.appendChild(seg([{ value: "left", label: T("left") }, { value: "right", label: T("right") }], s.hand, function (v) { put({ hand: v }).then(reloadSettings); }));

@@ -78,7 +78,7 @@ function world(o) {
 }
 const secretFree = (text) => SECRETS.every((s) => !String(text).includes(s)) && !/\bEA[A-Za-z0-9]{25,}\b/.test(String(text));
 const DONE_ALL = (j) => j && j.done_count === PLAN.length;
-async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < (max || 30); i++) { const r = await w.run(body); all.push(r); if (!r.json || r.status !== 200 || DONE_ALL(r.json) || (r.json.run && !r.json.run.graph_calls)) { break; } } return all; }
+async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < (max || 90); i++) { const r = await w.run(body); all.push(r); if (!r.json || r.status !== 200 || DONE_ALL(r.json) || (r.json.run && !r.json.run.graph_calls)) { break; } } return all; }
 
 // ============ 1. who may call ================================================================================================================
 {
@@ -128,7 +128,7 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
 // ============ 3. a full run, restart, ledger, limits =========================================================================================
 {
     const w = world();
-    const runs = await runUntilDone(w, { targets: TARGETS, writes: true }, 30);
+    const runs = await runUntilDone(w, { targets: TARGETS, writes: true }, 90);
     const last = runs[runs.length - 1];
     t("repeated runs finish every permission: 14 of 14 in the ledger", [last.status, last.json.done_count, last.json.all_done, last.json.ok], [200, 14, true, true]);
     t("every run stayed inside the request limits: graph calls at most " + CALLS_MAX + ", writes at most " + WRITES_PER_REQUEST + ", total subrequests under 50",
@@ -214,7 +214,7 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
 }
 {   // Lead Sync user token missing
     const w = world({ noLeadRow: true });
-    const r = await runUntilDone(w, { targets: TARGETS, writes: true }, 30);
+    const r = await runUntilDone(w, { targets: TARGETS, writes: true }, 90);
     const last = r[r.length - 1];
     t("no Lead Sync user token: the answer says so, the user kind permissions used the Page token and it is recorded", [/not used: the test client has no Lead Sync user token/.test(last.json.user_token), w.meta.calls.filter((c) => c.path === "/me/accounts").every((c) => c.auth === "Bearer " + CLIENT_TOKEN), w.ledgerObj().events.filter((e) => e.permission === "pages_show_list" && e.kind === "read").every((e) => e.tokenKind === "page")], [true, true, true]);
     t("the Page token refused by Meta for /me/accounts is a recorded failure with its code (the truth about the fallback)", [last.json.summary.find((x) => x.permission === "pages_show_list").failures > 0, last.json.summary.find((x) => x.permission === "pages_show_list").last_failure.meta_code, last.json.done_count < 14], [true, 100, true]);
@@ -252,8 +252,8 @@ async function runUntilDone(w, body, max) { const all = []; for (let i = 0; i < 
 }
 {   // writes are off unless asked twice
     const w = world();
-    const a = await runUntilDone(w, { targets: TARGETS }, 30);            // writes not requested
-    const b = await runUntilDone(w, { targets: Object.assign({}, TARGETS, { writesApproved: false }), writes: true }, 30);   // not approved in targets
+    const a = await runUntilDone(w, { targets: TARGETS }, 90);            // writes not requested
+    const b = await runUntilDone(w, { targets: Object.assign({}, TARGETS, { writesApproved: false }), writes: true }, 90);   // not approved in targets
     t("no write call without writes:true AND writesApproved:true", w.meta.calls.filter((c) => c.method === "POST").length, 0);
     const last = b[b.length - 1];
     t("the blocked reason says writes are not enabled, reads were still finished, and the run says it did not finish", [last.json.problems.some((p) => /writes not enabled/.test(p)), last.json.summary.find((x) => x.permission === "pages_show_list").done || last.json.summary.find((x) => x.permission === "read_insights").done, last.json.ok, last.json.all_done], [true, true, false, false]);
@@ -314,7 +314,7 @@ const IG_MEDIA_GET = "GET /" + CLIENT_IG + "/media";
     t("the found media id is stored in the ledger as a plain id and shown by the ledger route", [w.ledgerObj().found.igMediaId, (await w.send("ledger", STAFF)).json.found_ids.igMediaId], ["17900000000000099", "17900000000000099"]);
     t("the answer has no problems about targets and no token anywhere", [r1.json.problems.some((p) => /igMediaId|targets are missing/.test(p)), secretFree(r1.text + JSON.stringify(w.ledgerObj()) + logged.join("\n"))], [false, true]);
     const all = await runUntilDone(w, { targets: NO_MEDIA_ID, only: ["instagram_manage_comments"] }, 6);
-    t("the media comments reads finish (25) on the derived id over the next runs and the ledger counts them", [w.ledgerObj().stats.instagram_manage_comments.rOk >= 25 || w.ledgerObj().stats.instagram_manage_comments.rOk, all.every((r) => r.status === 200)], [true, true]);
+    t("the media comments reads finish (READS_REQUIRED) on the derived id over the next runs and the ledger counts them", [w.ledgerObj().stats.instagram_manage_comments.rOk >= READS_REQUIRED || w.ledgerObj().stats.instagram_manage_comments.rOk, all.every((r) => r.status === 200)], [true, true]);
 }
 {   // an id given in the request wins
     const w = world();
@@ -433,12 +433,33 @@ const getsTo = (w, re) => w.meta.calls.filter((c) => c.method === "GET" && re.te
 }
 {   // nothing secret, no D1 write, no write unless asked
     const w = world();
-    const all = await runUntilDone(w, { targets: without("igMediaId", "igCommentIds", "testPostId", "pageCommentIds", "pagePsid", "igsid"), writes: true }, 30);
+    const all = await runUntilDone(w, { targets: without("igMediaId", "igCommentIds", "testPostId", "pageCommentIds", "pagePsid", "igsid"), writes: true }, 90);
     const last = all[all.length - 1];
     t("every id missing at once: all 14 permissions reach the full count with writes approved, the found ids are in the ledger, no token anywhere, no D1 write", [last.json.done_count, Object.keys(w.ledgerObj().found).filter((k) => !/LastInbound/.test(k)).sort(), secretFree(all.map((r) => r.text).join("") + JSON.stringify(w.ledgerObj()) + logged.join("\n")), w.ops.d1Writes], [14, ["igCommentIds", "igMediaId", "igsid", "pageCommentIds", "pagePsid", "testPostId"], true, []]);
     const n = world();
     await runUntilDone(n, { targets: without("pageCommentIds", "igCommentIds", "pagePsid", "igsid") }, 8);
     t("writes not requested: ids for writes are never looked for and nothing is written", [posted(n).length, n.meta.calls.some((c) => /participants/.test(c.url))], [0, false]);
+}
+
+// ============ 4d. the reads margin is 60: an old ledger made at 25 reads is shown as 25 of 60 and resumes cleanly ===============================
+{
+    const w = world();
+    const stats = {};
+    for (const p of PLAN) { stats[p.permission] = { made: 30, failed: 0, rOk: p.reads.length ? 25 : 0, wOk: p.write ? WRITES_REQUIRED : 0, rMade: p.reads.length ? 25 : 0, wMade: p.write ? WRITES_REQUIRED : 0, empty: 0, last: T0, blocked: null, lastFail: null, stepOk: {} }; }
+    w.r2.map.set(LEDGER_KEY, JSON.stringify({ v: 1, business: CLIENT, created_at_ms: T0, updated_at_ms: T0, lock: null, stats, events: [], failures: [], runs: [] }));
+    t("the required reads per permission is 60 and writes stay 5", [READS_REQUIRED, WRITES_REQUIRED], [60, 5]);
+    const led0 = await w.send("ledger", STAFF);
+    const row = led0.json.summary.find((x) => x.permission === "pages_read_engagement");
+    t("an old ledger with 25 reads loads and shows 25 of 60: not done; only the permissions with no reads (writes only) are at the full count", [led0.status, row.required_reads, row.done_reads, row.done, led0.json.done_count, led0.json.all_done], [200, 60, 25, false, PLAN.filter((p) => !p.reads.length).length, false]);
+    const perms = PLAN.filter((p) => p.reads.length).length;
+    t("the table says 60r required and 25r done (and 60r+5w / 25r+5w where there are writes), and how many reads are still to make", [/pages_read_engagement\s+60r\s+25r\s/.test(led0.json.table), /pages_messaging\s+60r\+5w\s+25r\+5w\s/.test(led0.json.table), led0.json.table.includes("Still to make: " + perms * 35 + " counted reads and 0 writes")], [true, true, true]);
+    t("the answer says how many runs remain (an estimate from the counts) and to run again", [led0.json.runs_remaining >= Math.ceil(perms * 35 / 25), /run it again: about \d+ more runs/.test(led0.json.next_step)], [true, true]);
+    const seen = [led0.json.runs_remaining];
+    let last = null;
+    for (let i = 0; i < 90; i++) { last = await w.run({ targets: TARGETS, writes: true }); seen.push(last.json.runs_remaining); if (last.json.all_done || !last.json.run.graph_calls) { break; } }
+    t("the runs resume from the 25 already made: only 35 more reads per permission, 14 of 14 at the end, no write repeated", [last.json.done_count, w.ledgerObj().stats.pages_show_list.rOk, w.ledgerObj().stats.pages_show_list.rMade, w.ledgerObj().stats.pages_manage_posts.wMade, posted(w).length, last.json.runs_remaining], [14, 60, 60, 5, 0, 0]);
+    t("the runs remaining never go up while the runs go on and end at 0", [seen.every((v, i) => i === 0 || v <= seen[i - 1]), seen[seen.length - 1]], [true, 0]);
+    t("every run stayed inside the request limits", last.subrequests < 50 && last.json.run.graph_calls <= CALLS_MAX, true);
 }
 
 // ============ 5. static checks ============================================================================================================================

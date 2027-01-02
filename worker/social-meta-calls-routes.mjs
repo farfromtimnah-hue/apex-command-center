@@ -30,7 +30,7 @@
 //
 //   deps = { authenticate, bsIsStaff, jsonOk, jsonErr, jsonErr2, open, fetch, now?, sleep?, cors? }
 
-import { TEST_BUSINESS, LEAD_SYNC_APP_ID, DEFAULT_GRAPH_BASE, PLAN, Stats, makeScrub, utcText, easternText, isDone, table, summaryRows, graph, validateTargets, runPermissions } from "./social-meta-calls.mjs";
+import { remaining, TEST_BUSINESS, LEAD_SYNC_APP_ID, DEFAULT_GRAPH_BASE, PLAN, Stats, makeScrub, utcText, easternText, isDone, table, summaryRows, graph, validateTargets, runPermissions } from "./social-meta-calls.mjs";
 import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 
 export const LEDGER_KEY = "meta-call-ledger/" + TEST_BUSINESS + ".json";
@@ -96,11 +96,13 @@ function failAnswer(deps, action, status, step, en, extra) {
 }
 const CALLS_KEYS = ["permission", "kind", "counted", "step", "method", "endpoint", "tokenKind", "ok", "httpStatus", "items", "errorCode", "errorSubcode", "errorType", "errorMessage", "fbtrace", "tsUtc", "tsEastern"];
 const compact = (e) => { const o = {}; for (const k of CALLS_KEYS) { if (e[k] !== undefined && e[k] !== null) { o[k] = e[k]; } } return o; };
+// A request can make CALLS_MAX Graph calls, 2 or 3 of them setup checks; the estimate adds nothing for ids that still have to be found.
+const runsLeft = (led) => Math.ceil(remaining(led).calls / (CALLS_MAX - 3));
 const counts = (led) => ({ done: PLAN.filter((p) => isDone(led, p)).length, of: PLAN.length });
 function ledgerView(led, now) {
     const c = counts(led);
     return { business: TEST_BUSINESS, app: "Apex Lead Sync " + LEAD_SYNC_APP_ID, started: led.events.length > 0, updated_utc: led.events.length ? utcText(led.updatedAt) : null, updated_eastern: led.events.length ? easternText(led.updatedAt) : null,
-        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, found_ids: Object.assign({}, led.found), summary: summaryRows(led), table: table(led) };
+        running: !!(led.lock && led.lock.until > now()), done_count: c.done, permissions: c.of, all_done: c.done === c.of, calls_remaining: remaining(led).calls, runs_remaining: runsLeft(led), next_step: c.done === c.of ? "every permission is at the full count" : "run it again: about " + runsLeft(led) + " more run" + (runsLeft(led) === 1 ? "" : "s") + " of up to " + CALLS_MAX + " Graph calls each (an estimate; ids still to be found add a few calls)", found_ids: Object.assign({}, led.found), summary: summaryRows(led), table: table(led) };
 }
 // Scrub every string while walking the object (never the serialized JSON, which a pattern could break).
 function deepScrub(scrub, v) {

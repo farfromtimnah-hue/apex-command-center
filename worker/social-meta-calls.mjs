@@ -26,7 +26,7 @@ import { SOCIAL_CLIENT_BUSINESSES } from "./social-business.mjs";
 export const TEST_BUSINESS = "test-client-temp-001";
 export const LEAD_SYNC_APP_ID = "2636167286809966";
 export const DEFAULT_GRAPH_BASE = "https://graph.facebook.com/" + GRAPH_VERSION;
-export const READS_REQUIRED = 25;
+export const READS_REQUIRED = 60;
 export const WRITES_REQUIRED = 5;
 export const MAX_FAILURES_PER_PERMISSION = 5;
 export const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008, 80009, 80014]);
@@ -218,6 +218,18 @@ export function stateOf(led, p) {
     return state;
 }
 
+// Counted calls still to make (reads, and writes at their calls per write), from the counts alone: an old ledger made under a lower
+// reads margin shows its real gap here and is never "done" early.
+export function remaining(led) {
+    let reads = 0, writes = 0, calls = 0;
+    for (const p of PLAN) {
+        const s = led.stat(p.permission), q = required(p);
+        const r = Math.max(0, q.r - s.rOk), w = Math.max(0, q.w - s.wOk);
+        reads += r; writes += w; calls += r + w * (p.write && p.write.calls ? p.write.calls : 1);
+    }
+    return { reads, writes, calls };
+}
+
 export function table(led) {
     const lines = [];
     const head = "PERMISSION                  REQ      DONE     MADE FAIL  LAST CALL (UTC | ET)                STATE";
@@ -233,7 +245,9 @@ export function table(led) {
         else if (s.lastFail && !isDone(led, p)) { notes.push(p.permission + ": last failure code " + s.lastFail.errorCode + ", " + s.lastFail.errorMessage); }
     }
     const done = PLAN.filter((p) => isDone(led, p)).length;
+    const rem = remaining(led);
     lines.push("", done + " of " + PLAN.length + " permissions at the full count. Only the ledger says so, never the Meta page.");
+    lines.push("Still to make: " + rem.reads + " counted reads and " + rem.writes + " writes (" + READS_REQUIRED + " reads and " + WRITES_REQUIRED + " writes are required per permission).");
     for (const n of notes) { lines.push("  " + n.slice(0, 200)); }
     return lines.join("\n");
 }

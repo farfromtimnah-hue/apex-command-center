@@ -102,14 +102,14 @@ const okCalls = (evs, perm, kind) => evs.filter((e) => e.type === "call" && e.pe
     assert.ok(/FAIL instagram_basic \[ig\/stories\] GET \/222\/stories -> HTTP 400 code 10/.test(r.err) && /made \d+, failed \d+/.test(r.err), "failure names call, status, counts: " + r.err);
     assert.ok(evs.some((e) => e.type === "blocked" && e.permission === "instagram_basic"));
     assert.ok(r.out.includes("BLOCKED") && r.out.includes("13 of 14"), r.out);
-    assert.equal(okCalls(evs, "pages_messaging", "read"), 25, "other permissions unaffected");
+    assert.equal(okCalls(evs, "pages_messaging", "read"), READS_REQUIRED, "other permissions unaffected");
     // fix the endpoint, restart: only instagram_basic makes counted calls
     state.fail = null; const before = state.hits.length;
     const fixed = await go(server, { ledger });
     assert.equal(fixed.code, 0, fixed.out + fixed.err);
     const paths = new Set(state.hits.slice(before).map((h) => h.path).filter((p) => !["/v27.0/me", "/v27.0/app"].includes(p)));
     assert.deepEqual([...paths].every((p) => p.startsWith("/v27.0/222")), true, "restart only touched the unfinished permission: " + [...paths].join(","));
-    assert.equal(okCalls(readLedger(ledger), "instagram_basic", "read"), 25);
+    assert.equal(okCalls(readLedger(ledger), "instagram_basic", "read"), READS_REQUIRED);
     server.close(); console.log("ok 3 failure recorded, stop early, restart finishes only the short permission");
 }
 

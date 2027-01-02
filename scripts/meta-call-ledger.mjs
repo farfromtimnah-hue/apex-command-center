@@ -2,7 +2,7 @@
 // Meta call ledger for Apex Lead Sync (app 2636167286809966), written 2027-01-01.
 //
 // WHAT IT DOES
-//   For each of the 14 social permissions of the call plan it makes 25 successful READ calls and 5 successful WRITE
+//   For each of the 14 social permissions of the call plan it makes 60 successful READ calls and 5 successful WRITE
 //   calls (where the plan has that kind; the numbers are the plan's own safety margin, not Meta's number), keeps a
 //   ledger file (JSON lines, outside the repo), and prints a one screen table: permission, required, done, made,
 //   failed, last call. It is paced, restartable (counts come from the ledger, a finished permission is never

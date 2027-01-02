@@ -41,7 +41,7 @@
   function isEn() { return document.body ? document.body.classList.contains("lang-en") : true; }
   function t(pt, en) { return isEn() ? en : pt; }
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) { n.className = cls; } if (text !== undefined && text !== null) { n.textContent = String(text); } return n; }
-  function btn(label, cls, fn) { var b = el("button", cls, label); b.setAttribute("type", "button"); b.addEventListener("click", fn); return b; }
+  function btn(label, cls, fn, help) { var b = el("button", cls, label); b.setAttribute("type", "button"); if (help) { b.setAttribute("data-help", help); } b.addEventListener("click", fn); return b; }
 
   // Tells the screen something changed (the screens listen for these three names).
   function fire(name) { if (typeof CustomEvent === "function") { document.dispatchEvent(new CustomEvent(name)); } }
@@ -194,9 +194,9 @@
     } catch (e) { sel.kept = false; }
   }
   // One Connect choice: the button with one short line under it.
-  function connectChoice(label, note, fn) {
+  function connectChoice(label, note, fn, help) {
     var w = el("div", "sc-choice");
-    var b = btn(label, "btn-gold", fn); b.disabled = ui.busy; w.appendChild(b);
+    var b = btn(label, "btn-gold", fn, help); b.disabled = ui.busy; w.appendChild(b);
     w.appendChild(el("div", "sc-note", note));
     return w;
   }
@@ -269,7 +269,7 @@
     sec.appendChild(el("b", "", t("Conexão com o YouTube", "YouTube connection")));
     if (!s || !s.available || s.failed) { sec.appendChild(el("div", "sc-note", t("Ainda não disponível.", "Not available yet."))); }
     else if (inApp()) { sec.appendChild(el("div", "sc-note", t("Para conectar o YouTube, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect YouTube, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app."))); }
-    else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); c.children[0].disabled = yt.busy; sec.appendChild(c); ytLegal(sec); ytDetails(sec); }
+    else { var c = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect, "social-connect-youtube#connect#5"); c.children[0].disabled = yt.busy; sec.appendChild(c); ytLegal(sec); ytDetails(sec); }
     host.appendChild(sec);
   }
   // ONE short line with links, never a paragraph. full: with nothing connected it also says the short promise; with something
@@ -425,15 +425,15 @@
     });
     var acts = el("div", "sc-actions");
     var needs = (s.accounts || []).some(function (a) { return a.health !== "ok"; }) || (s.features || []).some(function (f) { return !f.on; });
-    if (needs) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", function () { connect(s.instagram_only ? "instagram" : undefined); }); rb.disabled = ui.busy; acts.appendChild(rb); }
-    if (!ui.confirm) { acts.appendChild(btn(t("Desconectar", "Disconnect"), "btn-line", function () { ui.confirm = true; ui.msg = ""; draw(); })); }
+    if (needs) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", function () { connect(s.instagram_only ? "instagram" : undefined); }, s.instagram_only ? "social-connect-instagram-only#problems#1" : "social-connect-facebook#problems#4"); rb.disabled = ui.busy; acts.appendChild(rb); }
+    if (!ui.confirm) { acts.appendChild(btn(t("Desconectar", "Disconnect"), "btn-line", function () { ui.confirm = true; ui.msg = ""; draw(); }, s.instagram_only ? "social-connect-instagram-only#disconnect#1" : "social-connect-facebook#disconnect#1")); }
     card.appendChild(acts);
     if (ui.confirm) {
       line(card, t("Desconectar e apagar? Isto apaga do Apex as mensagens, os comentários, os números, os rascunhos, os posts agendados e os arquivos enviados desta conexão. Os posts já publicados continuam no seu Facebook e Instagram.", "Disconnect and delete? This deletes from Apex the messages, comments, numbers, drafts, scheduled posts and uploaded files of this connection. Posts already published stay on your Facebook and Instagram."), "sc-note is-error");
       var c2 = el("div", "sc-actions");
-      var yes = btn(t("Sim, desconectar e apagar", "Yes, disconnect and delete"), "btn-line", disconnect); yes.disabled = ui.busy;
+      var yes = btn(t("Sim, desconectar e apagar", "Yes, disconnect and delete"), "btn-line", disconnect, s.instagram_only ? "social-connect-instagram-only#disconnect#2" : "social-connect-facebook#disconnect#2"); yes.disabled = ui.busy;
       c2.appendChild(yes);
-      c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { ui.confirm = false; draw(); }));
+      c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { ui.confirm = false; draw(); }, s.instagram_only ? "social-connect-instagram-only#disconnect#3" : "social-connect-facebook#disconnect#3"));
       card.appendChild(c2);
     }
     box.appendChild(card);
@@ -584,7 +584,7 @@
     if (!s.connected) {
       // the permission wording is folded under one short line (wording unchanged), the same as under the numbers screen's own button
       if (inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
-      else { var go = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect); go.children[0].disabled = yt.busy; card.appendChild(go); ytLegal(card); ytDetails(card); }
+      else { var go = connectChoice(t("Conectar o YouTube", "Connect YouTube"), t("Você entra com a sua Conta do Google. É separado do Facebook e do Instagram.", "You sign in with your Google Account. It is separate from Facebook and Instagram."), ytConnect, "social-connect-youtube#connect#5"); go.children[0].disabled = yt.busy; card.appendChild(go); ytLegal(card); ytDetails(card); }
       box.appendChild(card); return;
     }
     var ch = s.channel || {};
@@ -595,16 +595,16 @@
     (s.features || []).filter(function (f) { return !f.on; }).forEach(function (f) { line(card, t(f.pt, f.en) + ": " + t("desligado", "off"), "sc-note is-error"); });
     if (!needs && !s.posting_enabled) { line(card, t("A postagem está desligada para este canal. Ligue no calendário de posts para enviar vídeos.", "Posting is off for this channel. Switch it on in the post calendar to upload videos.")); }
     var acts = el("div", "sc-actions");
-    if (needs && !inApp()) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", ytConnect); rb.disabled = yt.busy; acts.appendChild(rb); }
+    if (needs && !inApp()) { var rb = btn(t("Conectar de novo", "Reconnect"), "btn-gold", ytConnect, "social-connect-youtube#problems#5"); rb.disabled = yt.busy; acts.appendChild(rb); }
     if (needs && inApp()) { line(card, t("Para conectar, abra o Apex no navegador (computador ou celular). O Google não permite entrar por dentro do app.", "To connect, open Apex in a web browser (computer or phone). Google does not allow signing in inside the app.")); }
-    if (!yt.confirm) { acts.appendChild(btn(t("Desconectar o YouTube", "Disconnect YouTube"), "btn-line", function () { yt.confirm = true; yt.msg = ""; draw(); })); }
+    if (!yt.confirm) { acts.appendChild(btn(t("Desconectar o YouTube", "Disconnect YouTube"), "btn-line", function () { yt.confirm = true; yt.msg = ""; draw(); }, "social-connect-youtube#disconnect#1")); }
     card.appendChild(acts);
     if (yt.confirm) {
       line(card, t("Desconectar e apagar? O Apex retira a permissão no Google e apaga agora os números do canal, os relatórios, a lista de vídeos, os vídeos agendados e os arquivos de vídeo enviados que nenhum outro post usa. Os vídeos já publicados continuam no seu canal. Você também pode remover o acesso do Apex na página de configurações de segurança do Google.", "Disconnect and delete? Apex takes back its permission at Google and deletes now the channel's numbers, the reports, the video list, the scheduled videos and the uploaded video files no other post uses. Videos already published stay on your channel. You can also remove Apex's access on the Google security settings page."), "sc-note is-error");
       var c2 = el("div", "sc-actions");
-      var yes = btn(t("Sim, desconectar e apagar", "Yes, disconnect and delete"), "btn-line", ytDisconnect); yes.disabled = yt.busy;
+      var yes = btn(t("Sim, desconectar e apagar", "Yes, disconnect and delete"), "btn-line", ytDisconnect, "social-connect-youtube#disconnect#2"); yes.disabled = yt.busy;
       c2.appendChild(yes);
-      c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { yt.confirm = false; draw(); }));
+      c2.appendChild(btn(t("Manter conectado", "Keep it connected"), "btn-gold", function () { yt.confirm = false; draw(); }, "social-connect-youtube#disconnect#4"));
       card.appendChild(c2);
     }
     box.appendChild(card);

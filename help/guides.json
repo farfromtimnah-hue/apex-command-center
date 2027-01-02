@@ -43830,34 +43830,46 @@
             {
               "n": 1,
               "text": {
-                "en": "Tap Social, then Social numbers. You see one card for each account you connected.",
-                "pt": "Toque em Social e depois em Números sociais. Você vê um cartão para cada conta que conectou."
+                "en": "Tap Social, then Social numbers. You see one card for each account you connected: here an Instagram card (1) and a Facebook Page card (2).",
+                "pt": "Toque em Social e depois em Números sociais. Você vê um cartão para cada conta que conectou: aqui um cartão do Instagram (1) e um da Página do Facebook (2)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-01.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-01.en.jpg"
+              }
             },
             {
               "n": 2,
               "text": {
-                "en": "At the top of a card you see the network, the language of the account and its name.",
-                "pt": "No alto de um cartão você vê a rede, o idioma da conta e o nome dela."
+                "en": "At the top of a card you see the network and the language of the account (1), and the account name (2).",
+                "pt": "No alto de um cartão você vê a rede e o idioma da conta (1), e o nome da conta (2)."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-02.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-02.en.jpg"
+              }
             },
             {
               "n": 3,
               "text": {
-                "en": "The gray box says how the account is doing. Connected means Apex reads it. Collecting means Apex is still saving days, so there is not enough history to compare yet. The last line says when the numbers were updated.",
-                "pt": "A caixa cinza diz como a conta está. Conectado quer dizer que o Apex lê a conta. Coletando quer dizer que o Apex ainda está guardando os dias, e ainda não há histórico para comparar. A última linha diz quando os números foram atualizados."
+                "en": "The gray box (1) says how the account is doing. Connected means Apex reads it. Collecting means Apex is still saving days, so there is not enough history to compare yet. The last line says when the numbers were updated.",
+                "pt": "A caixa cinza (1) diz como a conta está. Conectado quer dizer que o Apex lê a conta. Coletando quer dizer que o Apex ainda está guardando os dias, e ainda não há histórico para comparar. A última linha diz quando os números foram atualizados."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-03.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-03.en.jpg"
+              }
             },
             {
               "n": 4,
               "text": {
-                "en": "The big numbers are the totals: followers and posts on Instagram, followers and likes on a Facebook Page, subscribers and views on YouTube. A number the platform did not give shows Not available, never 0.",
-                "pt": "Os números grandes são os totais: seguidores e publicações no Instagram, seguidores e curtidas em uma Página do Facebook, inscritos e visualizações no YouTube. Um número que a plataforma não deu aparece como Não disponível, nunca como 0."
+                "en": "The big numbers (1) are the totals: followers and posts on Instagram, followers and likes on a Facebook Page, subscribers and views on YouTube. A number the platform did not give shows Not available, never 0.",
+                "pt": "Os números grandes (1) são os totais: seguidores e publicações no Instagram, seguidores e curtidas em uma Página do Facebook, inscritos e visualizações no YouTube. Um número que a plataforma não deu aparece como Não disponível, nunca como 0."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-04.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-04.en.jpg"
+              }
             },
             {
               "n": 5,
@@ -43870,18 +43882,24 @@
             {
               "n": 6,
               "text": {
-                "en": "Under Recent posts, each post has its own numbers: views, reach, likes, comments, shares and saves. Instagram shows the other Story numbers only after 5 people view the Story.",
-                "pt": "Em Publicações recentes, cada publicação tem os seus números: visualizações, alcance, curtidas, comentários, envios e salvos. O Instagram mostra os outros números do story só depois que 5 pessoas o veem."
+                "en": "Under Recent posts, each post has its own numbers (1): views, reach, likes, comments, shares and saves. Instagram shows the other Story numbers only after 5 people view the Story.",
+                "pt": "Em Publicações recentes, cada publicação tem os seus números (1): visualizações, alcance, curtidas, comentários, envios e salvos. O Instagram mostra os outros números do story só depois que 5 pessoas o veem."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-06.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-06.en.jpg"
+              }
             },
             {
               "n": 7,
               "text": {
-                "en": "Tap Refresh now to read the newest numbers. Apex also saves them by itself every day.",
-                "pt": "Toque em Atualizar agora para ler os números mais novos. O Apex também salva os números sozinho todos os dias."
+                "en": "To read the newest numbers for every account, tap Refresh now (1) at the top. To refresh one account, tap Refresh now (2) on its card. Apex also saves the numbers by itself every day.",
+                "pt": "Para ler os números mais novos de todas as contas, toque em Atualizar agora (1) no alto. Para atualizar só uma conta, toque em Atualizar agora (2) no cartão dela. O Apex também guarda os números sozinho todos os dias."
               },
-              "image": null
+              "image": {
+                "pt": "help/img/guides/social-numbers-client/read-07.pt.jpg",
+                "en": "help/img/guides/social-numbers-client/read-07.en.jpg"
+              }
             }
           ]
         }

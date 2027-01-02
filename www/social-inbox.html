@@ -520,7 +520,7 @@
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798851945"></script>
+  <script src="social-client-mode.js?v=1798871627"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -1107,7 +1107,7 @@ function escHtml(str) {
       var h = el("h2", ""); tb.h = h; bar.appendChild(h);
       function seg(label) { var s = el("div", "ib-seg"); s.setAttribute("role", "group"); s.setAttribute("aria-label", label); return s; }
       var s1 = seg("View"); tb.s1 = s1;
-      tb.vCh = btn("", "", function () { setPref("view", "ch"); }); tb.vMl = btn("", "", function () { setPref("view", "ml"); });
+      tb.vCh = btn("", "", function () { setPref("view", "ch"); }, CLIENT_MODE ? "social-inbox-client#read#3" : undefined); tb.vMl = btn("", "", function () { setPref("view", "ml"); }, CLIENT_MODE ? "social-inbox-client#read#3" : undefined);
       s1.appendChild(tb.vCh); s1.appendChild(tb.vMl); bar.appendChild(s1);
       var s2 = seg("Show"); tb.s2 = s2;
       tb.sIn = btn("", "", function () { state.show = "inbox"; closeItem(); loadInbox(); }); tb.sAr = btn("", "", function () { state.show = "archived"; closeItem(); loadInbox(); });
@@ -1634,7 +1634,7 @@ function escHtml(str) {
       var field = el("div", "ib-field");
       field.appendChild(ta);
       var canSend = d.window_open || c.human_agent;
-      if (canSend) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; field.appendChild(send); }
+      if (canSend) { var send = btn(t("Enviar", "Send"), "btn-main", sendReply, CLIENT_MODE ? "social-inbox-client#reply#2" : "admin-social-inbox-reply#reply#6"); send.disabled = state.sending; field.appendChild(send); }
       form.appendChild(field);
       form.appendChild(count);
       var qin = el("input", ""); qin.setAttribute("type", "text"); qin.setAttribute("maxlength", "400"); qin.setAttribute("aria-label", t("Botões de resposta rápida (separe por vírgula, até 13)", "Quick reply buttons (comma separated, up to 13)")); qin.setAttribute("placeholder", t("Botões de resposta rápida (separe por vírgula)", "Quick reply buttons (comma separated)")); qin.value = state.quick;
@@ -1645,7 +1645,7 @@ function escHtml(str) {
         var fi = el("input", ""); fi.setAttribute("type", "file"); fi.setAttribute("accept", "image/png,image/jpeg,application/pdf,video/mp4,audio/mp4,audio/wav,audio/aac"); fi.setAttribute("aria-label", t("Enviar um arquivo", "Send a file"));
         fi.addEventListener("change", function () { if (fi.files && fi.files[0]) { sendFilePicked(fi.files[0]); } });
         if (!CLIENT_MODE) { actions.appendChild(fi); }
-      } else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply)); }
+      } else { actions.appendChild(btn(t("Copiar", "Copy"), "btn-main", copyReply, CLIENT_MODE ? "social-inbox-client#reply#3" : undefined)); }
       form.appendChild(actions);
       return form;
     }

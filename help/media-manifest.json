@@ -2,8 +2,8 @@
  "version": 1,
  "note": "Names, byte sizes and sha256 hashes of every picture, poster and video that help/guides.json names. The files are private (R2, key prefix help/) and are never committed. Built by scripts/build-help-media-manifest.mjs. in_r2 false means the file exists on Nicole's Mac but is not uploaded to R2 yet (node scripts/help-media-upload.mjs, needs her yes); in_r2 absent means R2 was not asked for that path.",
  "counts": {
-  "paths": 4647,
-  "source_local": 1870,
+  "paths": 4659,
+  "source_local": 1882,
   "source_r2": 2777,
   "not_yet_uploaded": 1
  },
@@ -24648,6 +24648,66 @@
    "sha256": "19b1af46114ca9be0abf1fb493e18abbb3e8783b9a2107cf2833056dc2f899b2",
    "source": "r2",
    "in_r2": true
+  },
+  "help/img/guides/social-numbers-client/read-01.en.jpg": {
+   "size": 67583,
+   "sha256": "8270a913ba59ffce68ed6aed12249ea03bb3e0b51b88ec33a952870782cfa21b",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-01.pt.jpg": {
+   "size": 78007,
+   "sha256": "b33eb738c55825335299c75aaa3f8040ccf8bdd685620c541bd07d71d3f0d23a",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-02.en.jpg": {
+   "size": 63899,
+   "sha256": "efbe150a111cd6d3c5233a74f22fd706adef5d24955297dab3b0e29ac39296c1",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-02.pt.jpg": {
+   "size": 74179,
+   "sha256": "2d7680176089997930959fca051450bd77673d1a427257739e05635f4cf6886b",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-03.en.jpg": {
+   "size": 62204,
+   "sha256": "c08b533c4d0c14be2d0f27a93f4810352660843ace0edad7d6977e0e25a728bb",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-03.pt.jpg": {
+   "size": 72764,
+   "sha256": "a3ae3b0a9470a02edb6a9c3d3d7770ef383a10311fef69c96e4551ec93fae784",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-04.en.jpg": {
+   "size": 62413,
+   "sha256": "3dc63dbd104a05862912086fd7c2534100258cb408a8f31c7b6540c8f1bcacd9",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-04.pt.jpg": {
+   "size": 72839,
+   "sha256": "19ddf7f58bbae5000df22b2ba35744b34196c0d8e10a5b901cbf3f0b1a74a769",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-06.en.jpg": {
+   "size": 55677,
+   "sha256": "699492e1246f66abbdac93c04ea9a0ffd4b7dac57b7b16006ac7029b77d61214",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-06.pt.jpg": {
+   "size": 61975,
+   "sha256": "27bd1025b72b50a2d96ef96b7f07c7aea618001a2299201170844025b37a111c",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-07.en.jpg": {
+   "size": 64329,
+   "sha256": "a8a6dbb9aae2a07a6bf27468a4d0f6932dc09a898a6d8141bd8085f12dc1c6c8",
+   "source": "local"
+  },
+  "help/img/guides/social-numbers-client/read-07.pt.jpg": {
+   "size": 74909,
+   "sha256": "b717c4100e4bc42a10292d669b02200a7458e633ab2cf14a0739c8591c595884",
+   "source": "local"
   },
   "help/img/guides/subcontractors/subs-01.en.jpg": {
    "size": 74362,

@@ -305,7 +305,7 @@
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>
-  <script src="social-client-mode.js?v=1798851945"></script>
+  <script src="social-client-mode.js?v=1798871627"></script>
 
   <script>
     var WORKER_URL = "https://apex-api.farfromtimnah.workers.dev";
@@ -828,7 +828,7 @@ function escHtml(str) {
       }
       if (note) { h += '<div class="sc-note' + (note.error ? " is-error" : "") + '" role="status">' + escHtml(t(note.pt, note.en)) + '</div>'; }
       h += formHtml(c);
-      h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="refreshNow(\'' + c.id + '\')"' +
+      h += '<div class="sc-actions"><button type="button" class="btn-line" onclick="refreshNow(\'' + c.id + '\')"' + (CLIENT_MODE ? ' data-help="social-numbers-client#read#7"' : "") +
         (!c.can_refresh || state.busy[c.id] ? " disabled" : "") + '>' + refreshLabel(c) + '</button>';
       if (!CLIENT_MODE && (!state.form || state.form.id !== c.id)) {
         h += '<button type="button" class="btn-line" onclick="openHand(\'' + c.id + '\')">' + t("Adicionar número à mão", "Add a number by hand") + '</button>';
@@ -848,6 +848,7 @@ function escHtml(str) {
       var busy = Object.keys(state.busy).length > 0;
       var channels = state.data ? state.data.channels : [];
       all.textContent = busy ? t("Atualizando...", "Refreshing...") : t("↻ Atualizar agora", "↻ Refresh now");
+      if (CLIENT_MODE) { all.setAttribute("data-help", "social-numbers-client#read#7"); }
       all.disabled = busy || !channels.some(function (c) { return c.can_refresh; });
       var message = "";
       if (state.loadError) { message = t("Não foi possível carregar. ", "Could not load. ") + state.loadError; }

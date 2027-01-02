@@ -116,12 +116,14 @@ export const PLAN = [
 
 // ---- small helpers ---------------------------------------------------------------------------------------------------
 function parts(ms, zone) {
-    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true, timeZoneName: "short" });
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true, timeZoneName: "short" });
     const o = {}; for (const p of f.formatToParts(new Date(ms))) { o[p.type] = p.value; }
-    return { date: o.year + "-" + o.month + "-" + o.day, time: String((Number(o.hour) % 12) + (String(o.dayPeriod).toUpperCase() === "PM" ? 12 : 0)).padStart(2, "0") + ":" + o.minute + ":" + o.second, zone: o.timeZoneName };
+    const clock = Number(o.hour) + ":" + o.minute, period = String(o.dayPeriod).toUpperCase();
+    return { date: o.month + "/" + o.day + "/" + o.year, short: o.month + "/" + o.day + " " + clock + " " + period, time: clock + ":" + o.second + " " + period, zone: o.timeZoneName };
 }
 export function utcText(ms) { const p = parts(ms, "UTC"); return p.date + " " + p.time + " UTC"; }
 export function easternText(ms) { const p = parts(ms, "America/New_York"); return p.date + " " + p.time + " " + p.zone; }
+export function shortText(ms, zone) { return parts(ms, zone).short; }
 
 export function makeScrub(secrets) {
     const list = secrets.filter((s) => typeof s === "string" && s.length >= 8);
@@ -166,15 +168,15 @@ export function stateOf(led, p) {
 
 export function table(led) {
     const lines = [];
-    const head = "PERMISSION                  REQ      DONE     MADE FAIL  LAST CALL (UTC | ET)          STATE";
+    const head = "PERMISSION                  REQ      DONE     MADE FAIL  LAST CALL (UTC | ET)                STATE";
     lines.push(head, "-".repeat(head.length));
     const notes = [];
     for (const p of PLAN) {
         const s = led.stat(p.permission), q = required(p);
         const f = (r, w) => (r ? r + "r" : "") + (r && w ? "+" : "") + (w ? w + "w" : "");
         const state = stateOf(led, p);
-        const last = s.last ? new Date(s.last).toISOString().slice(5, 16).replace("T", " ") + " | " + easternText(s.last).slice(5, 16) : "-";
-        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(s.rOk, s.wOk).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(29) + state);
+        const last = s.last ? shortText(s.last, "UTC") + " UTC | " + shortText(s.last, "America/New_York") + " ET" : "-";
+        lines.push(p.permission.padEnd(27) + f(q.r, q.w).padEnd(8) + f(s.rOk, s.wOk).padEnd(9) + String(s.made).padStart(4) + String(s.failed).padStart(5) + "  " + last.padEnd(34) + state);
         if (s.blocked) { notes.push(p.permission + ": " + s.blocked); }
         else if (s.lastFail && !isDone(led, p)) { notes.push(p.permission + ": last failure code " + s.lastFail.errorCode + ", " + s.lastFail.errorMessage); }
     }

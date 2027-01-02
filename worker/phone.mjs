@@ -468,7 +468,16 @@ export async function handleStatus(request, env, deps) {
       ctx.log("phone status: the call was already closed (0 rows updated), usage not added again");
       return plainResponse("Ignored: the call was already closed (0 rows updated, usage not added again).", 200);
     }
-    await runStep(ctx, "d1_usage_upsert", () => upsertUsage(ctx.db, { clientId: row.client_id, now: ctx.now, seconds: billable }));
+    try {
+      await runStep(ctx, "d1_usage_upsert", () => upsertUsage(ctx.db, { clientId: row.client_id, now: ctx.now, seconds: billable }));
+    } catch (eUsage) {
+      // The row was closed but its seconds were not counted. Open it again so Twilio's retry counts them once.
+      let reopened = "not reopened";
+      try { const u = await ctx.db.prepare("UPDATE phone_calls SET ended_at = NULL WHERE id = ? AND client_id = ?").bind(row.id, row.client_id).run(); reopened = "reopened " + ((u.meta || {}).changes || 0) + " row"; }
+      catch (eReopen) { reopened = "could not reopen: " + shortErr(eReopen); }
+      ctx.log("phone status: the usage write failed, " + reopened + " (0 usage rows added)");
+      return plainResponse(eUsage.message + " (" + reopened + ", 0 usage rows added).", 500);
+    }
   } catch (e) { return plainResponse(e.message + ".", 500); }
   ctx.log("phone status: call closed as " + final + ", " + billable + " billable seconds, usage added (3 rows written)");
   return plainResponse("OK: closed as " + final + ".", 200);
@@ -718,11 +727,15 @@ export function cleanAllowlist(list) {
 export async function apiSettingsGet(ctx) {
   const route = "GET /api/phone/settings";
   if (!ctx.clientId) { return { status: 200, body: { addon_on: 0, message: route + ": this sign-in has no business (0 settings rows)." } }; }
-  if (isOff(ctx)) { return { status: 200, body: { addon_on: 0 } }; }
+  if (isOff(ctx)) { return { status: 200, body: { addon_on: 0, message: route + ": the phone add-on is not available for this business yet (0 settings rows read)." } }; }
   let s = null, num = null, usage = null, pref = null;
   try {
     s = await ctx.db.prepare("SELECT * FROM phone_settings WHERE client_id = ?").bind(ctx.clientId).first();
-    if (!s || !Number(s.addon_on)) { return { status: 200, body: { addon_on: 0 } }; }
+    if (!s || !Number(s.addon_on)) {
+      const why = !s ? "0 settings rows exist for this business" : "the add-on is off in the settings row (1 row read)";
+      ctx.log("phone settings: " + why);
+      return { status: 200, body: { addon_on: 0, message: route + ": " + why + ", so the phone add-on is off." } };
+    }
     if (!ctx.owner) { return { status: 200, body: { addon_on: 1 } }; }
     num = await ctx.db.prepare("SELECT role FROM phone_numbers WHERE client_id = ? ORDER BY created_at LIMIT 1").bind(ctx.clientId).first();
     usage = await ctx.db.prepare("SELECT seconds_total FROM phone_usage WHERE client_id = ? AND month = ?").bind(ctx.clientId, utcMonth(new Date())).first();

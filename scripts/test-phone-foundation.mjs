@@ -331,6 +331,12 @@ const totalRows = (w) => allTables.reduce((s, x) => s + w.count(x), 0);
   const ring = await w.status(1, "ringing", 0);
   has("K a non final status is ignored and says so", ring.text, "not a final one");
   await w.call(2, OTHER); await w.status(2, "completed", 900);
+  const u = world(); await u.call(1, MARIA); u.db.stats.failOn = /INSERT INTO phone_usage/;
+  const ur = await u.status(1, "completed", 30);
+  t("K a usage write that fails is a 500 that names d1_usage_upsert and says the row was opened again", [ur.status, ur.text.indexOf("d1_usage_upsert") !== -1, ur.text.indexOf("reopened 1 row") !== -1, u.db.q("SELECT ended_at FROM phone_calls")[0].ended_at], [500, true, true, null]);
+  u.db.stats.failOn = null;
+  const retry = await u.status(1, "completed", 30);
+  t("K ... and Twilio's retry then closes it and counts the seconds once", [retry.status, u.db.q("SELECT seconds_total FROM phone_usage")[0].seconds_total], [200, 30]);
   t("K a long call counts at most PHONE_MAX_CALL_SECONDS", w.db.q("SELECT billable_sec, duration_sec FROM phone_calls WHERE call_sid = ?", sid(2))[0], { billable_sec: 300, duration_sec: 900 });
 }
 
@@ -419,6 +425,7 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
   has("G ... and the empty answer says why", r.body.message, "no business");
   r = await api(U.alice, "GET", "/api/phone/settings");
   t("G ... and settings say the add-on is off", [r.status, r.body.addon_on], [200, 0]);
+  has("G ... and say why", r.body.message, "no business");
   r = await api(null, "GET", "/api/phone/calls");
   t("G no session is 401", r.status, 401);
 
@@ -479,6 +486,8 @@ const mkGlue = (db) => new Function("authenticate", "jsonOk", "jsonErr", "resolv
     raw.prepare("DELETE FROM phone_settings WHERE client_id = 'biz-a'").run();
     const none = await put({ answering_on: 1 });
     t("L settings put with no settings row changes nothing and says 0 rows exist", [none.status, none.body.error.indexOf("0 settings rows exist") !== -1, db.q("SELECT COUNT(*) AS c FROM phone_settings WHERE client_id = 'biz-a'")[0].c], [404, true, 0]);
+    const gs = await api(U.ownerA, "GET", "/api/phone/settings");
+    t("L settings get with no settings row says 0 rows exist (never a silent empty answer)", [gs.body.addon_on, gs.body.message.indexOf("0 settings rows exist") !== -1], [0, true]);
     const off = await api(U.ownerA, "GET", "/api/phone/calls");
     t("L a business with no add-on row is refused and the answer says 0 calls", [off.status, off.body.error.indexOf("0 calls") !== -1], [403, true]);
   }

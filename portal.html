@@ -1768,6 +1768,8 @@
       <div id="tabSocialstats" hidden></div>
       <div id="tabSocialcalendar" hidden></div>
       <div id="tabSocialinbox" hidden></div>
+      <div id="tabPhonecalls" hidden></div>
+      <div id="tabPhonesettings" hidden></div>
 
       <div id="tabTerms" hidden>
         <div class="content-card">
@@ -6245,6 +6247,10 @@
       { tab: "socialstats",    icon: "bar-chart", labelPt: "N\u00fameros sociais",         labelEn: "Social numbers", gate: "socialstats" },
       { tab: "socialcalendar", icon: "cal-grid",  labelPt: "Calend\u00e1rio de posts",     labelEn: "Post calendar",  gate: "socialcalendar" },
       { tab: "socialinbox",    icon: "chat",      labelPt: "Caixa social",                 labelEn: "Social inbox",   gate: "socialinbox" },
+      // Phone add-on (phase 1): the call log and the phone settings. Each frames phone.html. They exist only while the business has the add-on
+      // on (window.PORTAL_PHONE_ON, read from GET /api/phone/settings) and only for the client ids in PORTAL_TAB_GATES.phone.
+      { tab: "phonecalls",     icon: "phone",     labelPt: "Chamadas",                     labelEn: "Calls",          gate: "phone" },
+      { tab: "phonesettings",  icon: "settings",  labelPt: "Ajustes do telefone",          labelEn: "Phone settings", gate: "phone" },
       // apexOwned: the client's relationship with APEX rather than a tool for
       // running their own business — the invoice they owe *us*, the documents
       // *we* exchange, the tasks *we* set. Sitting undifferentiated in one
@@ -6281,10 +6287,16 @@
       // Nicole opens it for another client by adding the id to all four lists.
       socialstats:    ["test-client-temp-001"],
       socialcalendar: ["test-client-temp-001"],
-      socialinbox:    ["test-client-temp-001"]
+      socialinbox:    ["test-client-temp-001"],
+      // Phone add-on phase 1: the same single business the Worker allows (PHONE_TEST_CLIENTS in worker/phone.mjs; a test fails when the lists differ).
+      phone:          ["test-client-temp-001"]
     };
     // The three social tabs and the page each one frames (one implementation per screen, in client mode).
     var SOCIAL_FRAMES = { socialstats: "social.html", socialcalendar: "social-calendar.html", socialinbox: "social-inbox.html" };
+    // The two phone tabs frame one page, phone.html, each opening its own view. Same frame class and height messages as the social frames.
+    var PHONE_FRAMES = { phonecalls: "calls", phonesettings: "settings" };
+    var PHONE_FRAME_TITLES = { phonecalls: ["Chamadas", "Calls"], phonesettings: ["Ajustes do telefone", "Phone settings"] };
+    window.PORTAL_PHONE_ON = false;
     var SOCIAL_FRAME_TITLES = { socialstats: ["N\u00fameros sociais", "Social numbers"], socialcalendar: ["Calend\u00e1rio de posts", "Post calendar"], socialinbox: ["Caixa social", "Social inbox"] };
     // Back from Facebook's connect page: the opaque code is taken out of the address at once and handed to the numbers tab.
     var socialConnectBack = (function() {
@@ -6300,6 +6312,42 @@
       if (window.history && typeof window.history.replaceState === "function") { window.history.replaceState(null, "", window.location.pathname); }
       return m[1];
     })();
+    // "Text with template" on a call: the phone screen asks the portal to open that customer's card, where the existing text templates live.
+    window.addEventListener("message", function(ev) {
+      var d = ev && ev.data;
+      if (!d || d.type !== "apex-phone-open-lead" || ev.origin !== window.location.origin) { return; }
+      var ours = false, frames = document.querySelectorAll("iframe.social-frame");
+      for (var i = 0; i < frames.length; i++) { if (frames[i].contentWindow === ev.source) { ours = true; } }
+      if (!ours || !/^[A-Za-z0-9_-]{1,64}$/.test(String(d.lead_id || ""))) { console.log("phone: the open customer message was ignored (from a phone frame: " + ours + ", 0 customers opened)"); return; }
+      if (typeof gmOpenLeadById !== "function") { console.log("phone: the customer card could not be opened: gmOpenLeadById is not available (0 customers opened)"); return; }
+      switchTab("gmcrm");
+      gmOpenLeadById(d.lead_id);
+    });
+    function loadPhoneFrame(tab) {
+      var view = PHONE_FRAMES[tab];
+      var host = document.getElementById("tab" + tab.charAt(0).toUpperCase() + tab.slice(1));
+      if (!view || !host || host.querySelector("iframe")) { return; }
+      var f = document.createElement("iframe");
+      f.className = "social-frame";
+      f.setAttribute("title", isEn() ? PHONE_FRAME_TITLES[tab][1] : PHONE_FRAME_TITLES[tab][0]);
+      f.setAttribute("src", "phone.html?portal=1&view=" + view + "&lang=" + (isEn() ? "en" : "pt"));
+      host.appendChild(f);
+    }
+    // Whether this business has the phone add-on. Asked only for the business ids in PORTAL_TAB_GATES.phone (every other business makes no request).
+    // A failure is written to the console with the call, the status and the count, and the phone section simply does not show.
+    function phoneAddonLoad() {
+      window.PORTAL_PHONE_ON = false;
+      if (!clientId || PORTAL_TAB_GATES.phone.indexOf(clientId) === -1) { return; }
+      apiFetch("/api/phone/settings").then(function(res) {
+        return res.json().then(function(body) { return { ok: res.ok, status: res.status, body: body || {} }; });
+      }).then(function(x) {
+        if (!x.ok) { console.log("phone add-on check failed: GET /api/phone/settings answered " + x.status + " (" + String(x.body.error || "no message") + ", 0 settings read)"); return; }
+        window.PORTAL_PHONE_ON = x.body.addon_on === 1;
+        if (window.PORTAL_PHONE_ON) { populateMobileDock(); renderPortalNav(); }
+      }).catch(function(e) {
+        console.log("phone add-on check failed: GET /api/phone/settings: " + (e && e.message ? e.message : e) + " (0 settings read)");
+      });
+    }
     function loadSocialFrame(tab) {
       var page = SOCIAL_FRAMES[tab];
       var host = document.getElementById("tab" + tab.charAt(0).toUpperCase() + tab.slice(1));
@@ -6342,6 +6390,13 @@
     function portalTabEnabled(t) {
       // The social tabs are for the business owner's own login: never a salesperson, a staff seat or a lead.
       if (t && SOCIAL_FRAMES[t.tab] && (isSeller() || isStaffSession() || isLead())) { return false; }
+      // The phone tabs: only while the add-on is on. Calls for the owner, a partner and office staff; the phone settings for the owner alone.
+      // Never a lead. A salesperson's tab list is pinned by test-people-roles (SELLER_TABS), so a salesperson gets no phone tab in phase 1; the
+      // Worker still shows them only their own customers' calls, which is what the customer card's history line asks for.
+      if (t && PHONE_FRAMES[t.tab]) {
+        if (window.PORTAL_PHONE_ON !== true || isLead()) { return false; }
+        if (t.tab === "phonesettings" && (isSeller() || isStaffSession() || isPartnerSession())) { return false; }
+      }
       // Money switched off for this person: no Finances or Invoices.
       if (t && window.PORTAL_PERMS && !window.PORTAL_PERMS.money && ["gmfinance", "gminvoices", "analytics", "goals"].indexOf(t.tab) !== -1) { return false; }
       if (!t || !t.gate) { return true; }
@@ -6465,6 +6520,8 @@
       { key: "grp-home",      icon: "home",      labelPt: "In\u00edcio",   labelEn: "Home",      tabs: ["home"] },
       { key: "grp-negocio",   icon: "store",     labelPt: "Neg\u00f3cio",  labelEn: "Business",  tabs: ["gmcrm", "gmestimates", "gmcontracts", "gmjobs", "gminvoices", "gmfinance", "gmpricing"] },
       { key: "grp-agenda",    icon: "calendar",  labelPt: "Agenda",       labelEn: "Calendar",  tabs: ["gmcalendar"] },
+      // Phone add-on (phase 1): Calls and Settings, only while the add-on is on. The dock spot is Nicole's call (the mockup guess is after Agenda).
+      { key: "grp-phone",     icon: "phone",     labelPt: "Telefone",     labelEn: "Phone",     tabs: ["phonecalls", "phonesettings"] },
       { key: "grp-analytics", icon: "bar-chart", labelPt: "Analytics",    labelEn: "Analytics", tabs: ["analytics"] },
       // Social tools: this group has something in it only for the client ids in PORTAL_TAB_GATES, so nobody else ever sees it.
       { key: "grp-social",    icon: "chat",      labelPt: "Social",       labelEn: "Social",    tabs: ["socialstats", "socialcalendar", "socialinbox"] },
@@ -7209,7 +7266,7 @@
       ["Home", "Analytics", "Goals", "Tasks", "Documents", "Terms", "Invoices", "Xray", "Worksched",
        "Gmcrm", "Gmroadmap", "Gmfinance", "Gmjobs", "Gmfiles", "Gmpricing", "Gmcalendar",
        "Gmestimates", "Gmcontracts", "Gminvoices",
-       "Socialstats", "Socialcalendar", "Socialinbox",
+       "Socialstats", "Socialcalendar", "Socialinbox", "Phonecalls", "Phonesettings",
        "Assigned", "LockedPreview"]
         .concat(SINGLE_PAGE_ASSESSMENTS.map(function(t) {
           return t.key.charAt(0).toUpperCase() + t.key.slice(1);
@@ -7240,6 +7297,7 @@
         if (tab === "assigned") { loadAssigned(); }
         if (tab === "worksched") { loadWorkSettings(); claudeCardMount(); }
         if (SOCIAL_FRAMES[tab]) { loadSocialFrame(tab); }
+        if (PHONE_FRAMES[tab]) { loadPhoneFrame(tab); }
         // One entry point for all three Pipeline sub-sections: it loads
         // whichever section is currently selected (and only that one).
         if (tab === "gmcrm") { gmLoadPipeline(); }
@@ -9171,6 +9229,7 @@
           window.PORTAL_PERMS = me.perms || null;
           window.PORTAL_CONNECT_SWITCHES = me.connect_switches === true;
           window.PORTAL_CLAUDE_CONNECT = me.claude_connect === true;
+          phoneAddonLoad();
           window.PORTAL_SHARE_OWNER = me.client_id + "|" + (me.username || (auth && auth.currentUser && auth.currentUser.email) || me.auth_method || "");
           if (me.client_files === true && window.cfEnable) { cfEnable(); }
           helpRequestTemplate = me.help_request_template || null;
@@ -9286,15 +9345,16 @@
   </script>
   <script src="gm-measure.js?v=1796704226"></script>
   <script src="owner-doc-lang.js?v=1798312933"></script>
-  <script src="gm.js?v=1798860833"></script>
+  <script src="gm.js?v=1798872727"></script>
   <script src="text-templates.js?v=1798312924"></script>
-  <script src="lead-card.js?v=1798326590"></script>
+  <script src="phone-logic.js?v=1"></script>
+  <script src="lead-card.js?v=1798864067"></script>
   <script src="lead-card-templates.js?v=1798312925"></script>
   <script src="lead-card-merge.js?v=1798326590"></script>
   <script src="lead-card-reviews.js?v=1798312926"></script>
   <script src="lead-views-logic.js?v=1798312927"></script>
   <script src="lead-views.js?v=1798312928"></script>
-  <script src="nav.js?v=1798609644"></script>
+  <script src="nav.js?v=1798872729"></script>
   <script src="help-config.js?v=1798844451"></script>
   <script src="help-core.js"></script>
   <script src="help-widget.js"></script>

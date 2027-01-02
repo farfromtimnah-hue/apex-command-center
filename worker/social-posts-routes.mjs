@@ -403,6 +403,10 @@ async function scheduleAction(env, deps, biz, body, user, actor, ms) {
         const conn = await getConn(env, biz, row.connection_id, row.format === YT_FORMAT);
         const media = orderMedia(row, await mediaFor(env, biz, parseIdList(row.media_ids)));
         const full = await withYt(env, biz, row);
+        // Worker deployed before the migration: the row has no made_for_kids column at all (undefined, not null). Say THAT first, not "needs an answer".
+        if (row.format === YT_FORMAT && full.yt_made_for_kids === null && (await ytOf(env, biz, row.id)) && (await ytOf(env, biz, row.id)).made_for_kids === undefined) {
+            return kidsWriteFailed(deps, new Error("made_for_kids column missing"), "schedule of item " + row.id);
+        }
         const v = validateItem(full, media, conn);
         if (!v.ok) { return deps.jsonErr2(v.errors[0].pt, v.errors[0].en, 400, { errors: v.errors, item_id: row.id }); }
         if (row.scheduled_for_ms === null || row.scheduled_for_ms === undefined) { return deps.jsonErr2("Escolha a data e a hora.", "Choose the date and time.", 400, { item_id: row.id }); }

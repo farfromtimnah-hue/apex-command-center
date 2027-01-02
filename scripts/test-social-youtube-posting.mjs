@@ -466,7 +466,9 @@ t("6d the answers are told apart", [classifyYoutube(401, null).kind, classifyYou
     const e2c = await call(env2, "update", { body: { item_id: "old1", yt_made_for_kids: true } });
     t("17c column missing: saving an answer on an old video says so (503) and changes nothing", [e2c.status, e2c.json.column_missing, rows(env2, "SELECT caption FROM sched_item WHERE id = 'old1'")[0].caption], [503, true, "edited words"]);
     const sc3 = await call(env2, "schedule", { body: { item_id: "old1" } });
-    t("17c column missing: scheduling is refused with the same plain words as no answer", [sc3.status, sc3.json.errors[0].code], [400, "yt_made_for_kids"]);
+    t("17c column missing: scheduling says the column is missing (503, the migration name) BEFORE it says 'needs an answer', and approves nothing", [sc3.status, sc3.json.column_missing, /2027-01-02_youtube_made_for_kids\.sql/.test(sc3.json.error_en), rows(env2, "SELECT status FROM sched_item WHERE id = 'old1'")[0].status], [503, true, true, "draft"]);
+    const pg = read("social-calendar.html");
+    t("17c the screen loads a saved video's answer only as an explicit Yes or No, else blank (a duplicate, made by the server with no answer, opens blank: no default)", [(pg.match(/made_for_kids === true \? true : [a-z.]*made_for_kids === false \? false : null/g) || []).length, /ytKids: null/.test(pg)], [2, true]);
     // the code: no hard coded answer is left in the publisher
     const pubSrc = read("worker/social-youtube-publish.mjs").replace(/\/\/.*$/gm, "");
     t("17c the publisher no longer hard codes selfDeclaredMadeForKids: false", [/selfDeclaredMadeForKids:\s*false/.test(pubSrc), /selfDeclaredMadeForKids:\s*kidsAnswerOf\(pre\.item\.yt_made_for_kids\)\s*===\s*1/.test(pubSrc)], [false, true]);

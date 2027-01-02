@@ -98,5 +98,10 @@
     "file": "worker/social-inbox-redesign.mjs",
     "pattern": "pt: \"pt-BR\"",
     "reason": "pt-BR here is the LANGUAGE CODE of the translation target (Brazilian Portuguese) used in the cache key and the model instruction, not a date, time or number formatter locale."
+  },
+  {
+    "file": "worker/phone.mjs",
+    "pattern": "\"pt-BR\"",
+    "reason": "pt-BR here is the LANGUAGE of the spoken TwiML Say tag (a Portuguese caller hears Portuguese words read aloud), not a date, time or number formatter locale. No date, time or amount is formatted with it."
   }
 ]
